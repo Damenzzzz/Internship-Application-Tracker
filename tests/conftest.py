@@ -5,7 +5,9 @@ from pathlib import Path
 
 import pytest
 from dotenv import load_dotenv
+from sqlalchemy import create_engine
 from sqlalchemy.engine import make_url
+from sqlalchemy.orm import Session
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 
@@ -29,7 +31,6 @@ if TEST_DATABASE_URL:
             "TEST_DATABASE_URL must point to a separate database whose name contains 'test' "
             "and must differ from DATABASE_URL. Refusing to touch the development database."
         )
-    os.environ["DATABASE_URL"] = TEST_DATABASE_URL
     os.environ["JWT_SECRET"] = secrets.token_urlsafe(48)
     os.environ["ANTHROPIC_API_KEY"] = ""
 
@@ -44,13 +45,15 @@ def migrated_engine():
     require_test_database()
     from alembic import command
     from alembic.config import Config
-    from backend.database import engine
-
     config = Config(str(ROOT_DIR / "alembic.ini"))
     config.set_main_option("script_location", str(ROOT_DIR / "alembic"))
     config.set_main_option("sqlalchemy.url", TEST_DATABASE_URL.replace("%", "%%"))
     command.upgrade(config, "head")
-    return engine
+    engine = create_engine(TEST_DATABASE_URL)
+    try:
+        yield engine
+    finally:
+        engine.dispose()
 
 
 @pytest.fixture
@@ -67,22 +70,23 @@ def clean_db(migrated_engine) -> Iterator[None]:
 
 
 @pytest.fixture
-def db_session(clean_db):
-    from backend.database import SessionLocal
-
-    session = SessionLocal()
-    try:
+def db_session(clean_db, migrated_engine):
+    with Session(migrated_engine, autoflush=False, expire_on_commit=False) as session:
         yield session
-    finally:
-        session.close()
 
 
 @pytest.fixture
-def client(clean_db):
+def client(clean_db, migrated_engine, monkeypatch):
     from fastapi.testclient import TestClient
 
+    from backend.database import get_db
     from backend.main import app
 
+    def test_db():
+        with Session(migrated_engine, autoflush=False, expire_on_commit=False) as session:
+            yield session
+
+    monkeypatch.setitem(app.dependency_overrides, get_db, test_db)
     with TestClient(app) as test_client:
         yield test_client
 

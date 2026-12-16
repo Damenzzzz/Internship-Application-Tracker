@@ -392,7 +392,7 @@ python -m pytest -q                       # all tests on the test database
 python -m pytest tests/test_database.py -q  # database tests only
 ```
 
-The integrated demo passed 102 automated tests on PostgreSQL 17 (87 API and 15 database tests). A full local server restart preserved both an application and its history. Next Move returned a response with `source: "claude"` in a live request using fictional data and with `source: "rules"` with the provider disabled.
+The three-branch integration passed 98 automated tests on PostgreSQL 17 (87 API and 11 database tests). The reference demo preserved an application and its history through a local server restart. In that demo, Next Move returned `source: "claude"` with fictional data and `source: "rules"` with the provider disabled.
 
 Run the suite with `python -m pytest` so the repository root is on the import path.
 
@@ -429,7 +429,7 @@ Reproducibility:
 
 1. Open <http://127.0.0.1:8000> and sign in as `ava.demo@example.com`. The dashboard shows counts for all seven statuses.
 2. Click the `Interview` filter. The list is filtered by the server; click `All` again.
-3. Click **New application**. Enter company `Quietbrook Systems` (invented), position `Backend Developer Intern`, a deadline next month and a short note. Click **Add application**. The toast says "Application added." and the record opens with status `Planned` and the timeline entry "Created as Planned".
+3. Click **Add application**. Enter company `Quietbrook Systems` (invented), position `Backend Developer Intern`, a deadline next month and a short note. Click **Save application**. The toast says "Application added." and the record opens with status `Planned` and the timeline entry "Created as Planned".
 4. Click **Edit**, change the notes, save. "Changes saved."
 5. Click **Mark as applied**, then **Move to interview**. The stamp changes and the timeline grows: `Planned → Applied`, `Applied → Interview`.
 6. Reload the page, then stop and restart `uvicorn` and reload again. The record and its history are still there, because they live in PostgreSQL.
@@ -493,7 +493,7 @@ alembic.ini
 scripts/seed_demo.py demo accounts and data
 frontend/
   index.html         single page: auth view and app view
-  css/ js/ img/      styles, ES modules (api, auth, status, render, app), images
+  css/ js/ img/      styles, ES modules (api, app, forms, render, status), images
 tests/               conftest.py, API tests, test_database.py
 docs/ERD.md          ER diagram and constraint reference
 requirements.txt     pinned runtime and test dependencies
