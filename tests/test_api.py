@@ -17,6 +17,7 @@ from sqlalchemy import func, select
 
 from backend.config import settings
 from backend.services import advice as advice_service
+from backend.services import analytics as analytics_service
 from backend.services import applications as application_service
 from backend.services import logos as logo_service
 
@@ -1008,3 +1009,69 @@ def test_network_failure_means_no_logo(monkeypatch):
     monkeypatch.setattr(logo_service, "download_logo", failing_download)
 
     assert logo_service.find_logo("stripe.com") is None
+
+
+def test_analytics_starts_empty(client, register_and_login):
+    headers = register_and_login("ava.demo@example.com")
+
+    response = client.get("/api/analytics", headers=headers)
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["total"] == 0
+    assert body["funnel"] == [
+        {"stage": stage, "count": 0} for stage in ("Applied", "Interview", "Offer", "Accepted")
+    ]
+    weeks = [date.fromisoformat(item["week_start"]) for item in body["weekly"]]
+    assert len(weeks) == 8
+    assert all(week.weekday() == 0 for week in weeks)
+    assert weeks[-1] <= datetime.now(UTC).date() < weeks[-1] + timedelta(days=7)
+    assert [item["count"] for item in body["weekly"]] == [0] * 8
+
+
+def test_analytics_counts_stages_reached_by_own_applications(client, register_and_login):
+    headers = register_and_login("ava.demo@example.com")
+    other = register_and_login("ben.demo@example.com")
+    accepted = create_application(client, headers)
+    rejected = create_application(client, headers)
+    create_application(client, headers)
+    move_through(client, headers, accepted["id"], ["Applied", "Interview", "Offer", "Accepted"])
+    move_through(client, headers, rejected["id"], ["Applied", "Rejected"])
+    foreign = create_application(client, other)
+    move_through(client, other, foreign["id"], ["Applied", "Interview"])
+
+    body = client.get("/api/analytics", headers=headers).json()
+
+    assert body["total"] == 3
+    assert [(item["stage"], item["count"]) for item in body["funnel"]] == [
+        ("Applied", 2), ("Interview", 1), ("Offer", 1), ("Accepted", 1),
+    ]
+    assert body["weekly"][-1]["count"] == 2
+    assert sum(item["count"] for item in body["weekly"]) == 2
+
+
+def test_analytics_groups_applications_by_week(client, register_and_login, db_session):
+    headers = register_and_login("ava.demo@example.com")
+    sent = [create_application(client, headers) for _ in range(3)]
+    for application in sent:
+        move_through(client, headers, application["id"], ["Applied"])
+    today = date(2026, 12, 17)
+    moments = [datetime(2026, 12, 14, 9, tzinfo=UTC), datetime(2026, 12, 4, 9, tzinfo=UTC), datetime(2026, 9, 1, tzinfo=UTC)]
+    for application, moment in zip(sent, moments, strict=True):
+        db_session.execute(
+            StatusHistory.__table__.update()
+            .where(StatusHistory.application_id == application["id"], StatusHistory.to_status == "Applied")
+            .values(changed_at=moment)
+        )
+    db_session.commit()
+    user_id = db_session.scalar(select(User.id).where(User.email == "ava.demo@example.com"))
+
+    weekly = analytics_service.build_analytics(db_session, user_id, today=today)["weekly"]
+
+    assert weekly[0]["week_start"] == date(2026, 10, 26)
+    assert weekly[-1]["week_start"] == date(2026, 12, 14)
+    assert [item["count"] for item in weekly] == [0, 0, 0, 0, 0, 1, 0, 1]
+
+
+def test_analytics_requires_login(client):
+    assert client.get("/api/analytics").status_code == 401
