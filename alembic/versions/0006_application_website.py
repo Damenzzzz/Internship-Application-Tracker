@@ -6,7 +6,7 @@ down_revision = "0005"
 branch_labels = None
 depends_on = None
 
-WEBSITE_PATTERN = r"^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+([a-z]{2,63}|xn--[a-z0-9-]{1,59})$"
+WEBSITE_PATTERN = r"^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$"
 
 
 def upgrade():

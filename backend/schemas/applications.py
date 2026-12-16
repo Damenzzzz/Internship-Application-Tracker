@@ -53,10 +53,6 @@ def normalise_website(value: object) -> object:
         if text:
             raise ValueError(WEBSITE_ERROR)
         return ""
-    try:
-        host = host.encode("idna").decode("ascii")
-    except UnicodeError as error:
-        raise ValueError(WEBSITE_ERROR) from error
     if len(host) > 253 or not WEBSITE_HOST.fullmatch(host):
         raise ValueError(WEBSITE_ERROR)
     return host

@@ -22,7 +22,7 @@ from backend.database import Base
 APPLICATION_STATUSES = ("Planned", "Applied", "Interview", "Offer", "Accepted", "Declined", "Rejected")
 _STATUS_VALUES = ", ".join(f"'{status}'" for status in APPLICATION_STATUSES)
 APPLICATION_PRIORITIES = ("Dream", "Target", "Backup")
-WEBSITE_PATTERN = r"^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+([a-z]{2,63}|xn--[a-z0-9-]{1,59})$"
+WEBSITE_PATTERN = r"^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$"
 _PRIORITY_VALUES = ", ".join(f"'{priority}'" for priority in APPLICATION_PRIORITIES)
 INTERVIEW_KINDS = ("Phone screen", "Technical", "HR", "Onsite", "Final")
 _KIND_VALUES = ", ".join(f"'{kind}'" for kind in INTERVIEW_KINDS)

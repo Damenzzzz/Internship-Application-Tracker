@@ -268,7 +268,6 @@ def test_priority_is_validated_and_editable(client, register_and_login):
     ("https://www.Stripe.com/jobs?team=data", "stripe.com"),
     ("careers.kaspi.kz", "careers.kaspi.kz"),
     ("http://example.org.", "example.org"),
-    ("пример.рф", "xn--e1afmkfd.xn--p1ai"),
     ("   ", ""),
 ])
 def test_website_is_stored_as_a_host(client, register_and_login, entered, stored):
@@ -281,7 +280,7 @@ def test_website_is_stored_as_a_host(client, register_and_login, entered, stored
 
 @pytest.mark.parametrize("entered", [
     "not a site", "javascript:alert(1)", "ftp://example.com", "localhost", "https://", "10.0.0.1",
-    "user@example.com", "example.com:8080", "-bad-.com", "x" * 256,
+    "user@example.com", "example.com:8080", "-bad-.com", "пример.рф", "x" * 256,
 ])
 def test_website_rejects_anything_but_a_domain(client, register_and_login, entered):
     headers = register_and_login("ava.demo@example.com")
@@ -941,31 +940,26 @@ def logo_source(monkeypatch):
         calls.append(host)
         return logos.get(host)
 
-    monkeypatch.setattr(logo_service, "_cache", {})
     monkeypatch.setattr(logo_service, "download_logo", fake_download)
     return calls
 
 
-def test_logo_is_served_and_cached(client, logo_source):
-    first = client.get("/api/logos/stripe.com")
-    second = client.get("/api/logos/stripe.com")
+def test_logo_is_served_with_browser_cache(client, logo_source):
+    response = client.get("/api/logos/stripe.com")
 
-    assert first.status_code == 200
-    assert first.content == b"\x89PNG-stripe"
-    assert first.headers["content-type"] == "image/png"
-    assert "max-age" in first.headers["cache-control"]
-    assert first.headers["content-security-policy"] == "default-src 'none'"
-    assert second.content == first.content
-    assert logo_source == ["stripe.com"]
+    assert response.status_code == 200
+    assert response.content == b"\x89PNG-stripe"
+    assert response.headers["content-type"] == "image/png"
+    assert "max-age" in response.headers["cache-control"]
+    assert response.headers["content-security-policy"] == "default-src 'none'"
 
 
 def test_missing_or_invalid_logo_host_returns_404(client, logo_source):
     unknown = client.get("/api/logos/bluepeak-labs.example")
-    again = client.get("/api/logos/bluepeak-labs.example")
     local = client.get("/api/logos/localhost")
     upper = client.get("/api/logos/Stripe.com")
 
-    assert [unknown.status_code, again.status_code, local.status_code, upper.status_code] == [404, 404, 404, 404]
+    assert [unknown.status_code, local.status_code, upper.status_code] == [404, 404, 404]
     assert logo_source == ["bluepeak-labs.example"]
 
 
@@ -1007,16 +1001,10 @@ def test_download_keeps_only_small_raster_images(monkeypatch, content, media_typ
     assert requested == [("https://icons.duckduckgo.com/ip3/stripe.com.ico", logo_service.LOGO_TIMEOUT_SECONDS)]
 
 
-def test_network_failure_is_not_cached(monkeypatch):
-    attempts = []
-
+def test_network_failure_means_no_logo(monkeypatch):
     def failing_download(host):
-        attempts.append(host)
         raise TimeoutError
 
-    monkeypatch.setattr(logo_service, "_cache", {})
     monkeypatch.setattr(logo_service, "download_logo", failing_download)
 
     assert logo_service.find_logo("stripe.com") is None
-    assert logo_service.find_logo("stripe.com") is None
-    assert attempts == ["stripe.com", "stripe.com"]
