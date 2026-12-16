@@ -2208,3 +2208,208 @@ main:focus {
   color: var(--cobalt-deep);
   background: var(--cobalt-wash);
 }
+
+.agenda {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--rule);
+}
+
+.agenda-title {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--ink-soft);
+}
+
+.agenda-list {
+  display: grid;
+  gap: 8px;
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.agenda-list:empty {
+  display: none;
+}
+
+.agenda-entry {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 52px;
+  padding: 6px 10px 6px 6px;
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  background: #FFFDF8;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 160ms ease, background-color 160ms ease;
+}
+
+.agenda-entry:hover {
+  border-color: var(--interview-mid);
+  background: var(--interview-tint);
+}
+
+.agenda-date {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 44px;
+  padding: 4px 0;
+  border-radius: 3px;
+  background: var(--interview-ink);
+  color: #FFFFFF;
+  line-height: 1;
+}
+
+.agenda-day {
+  font-family: var(--font-serif);
+  font-size: 1.2rem;
+  font-weight: 600;
+}
+
+.agenda-month {
+  font-family: var(--font-mono);
+  font-size: 0.62rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.agenda-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.agenda-company {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.agenda-meta {
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  color: var(--ink-soft);
+}
+
+.agenda-empty {
+  margin-top: 6px;
+  color: var(--ink-soft);
+  font-size: 0.9rem;
+}
+
+.interview-list {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.interview {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--rule);
+  border-left: 4px solid var(--interview-mid);
+  border-radius: 3px;
+  background: #FFFDF8;
+}
+
+.interview.is-past {
+  border-left-color: var(--rule-strong);
+  background: transparent;
+}
+
+.interview-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+}
+
+.interview-when {
+  font-family: var(--font-mono);
+  font-size: 0.86rem;
+  font-weight: 700;
+}
+
+.interview-relative {
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+  color: var(--interview-ink);
+}
+
+.interview.is-past .interview-relative {
+  color: var(--ink-soft);
+}
+
+.interview-kind {
+  margin-left: auto;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--interview-tint);
+  color: var(--interview-ink);
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.interview-line {
+  font-size: 0.92rem;
+  overflow-wrap: anywhere;
+}
+
+.interview-location a {
+  color: var(--cobalt-deep);
+}
+
+.interview-notes {
+  font-size: 0.9rem;
+  color: var(--ink-soft);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.interview-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.interview-add {
+  align-self: flex-start;
+}
+
+@media (min-width: 640px) {
+  .agenda-list {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .interview {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: 12px;
+  }
+
+  .interview > * {
+    grid-column: 1;
+  }
+
+  .interview > .interview-actions {
+    grid-column: 2;
+    grid-row: 1 / span 4;
+    align-self: center;
+    margin-top: 0;
+  }
+}

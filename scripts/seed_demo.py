@@ -7,7 +7,7 @@ from argon2 import PasswordHasher
 from sqlalchemy import delete, func, select
 
 from backend.database import SessionLocal
-from backend.models import APPLICATION_STATUSES, Application, ChecklistItem, StatusHistory, User
+from backend.models import APPLICATION_STATUSES, Application, ChecklistItem, Interview, StatusHistory, User
 
 SEED_LOCK_KEY = 225_011
 
@@ -65,6 +65,26 @@ DEMO_CHECKLISTS = {
     ("ben.demo@example.com", "Granitegate Security"): [("CV", True), ("Cover letter", False)],
 }
 
+DEMO_INTERVIEWS = {
+    ("ava.demo@example.com", "Tidewater Freight"): [
+        ("Phone screen", -20, 6, "Recruiter, Tidewater Freight", "Phone call"),
+        ("Technical", 3, 5, "Logistics analytics team", "https://meet.example.com/tidewater"),
+    ],
+    ("ava.demo@example.com", "Fernhill Energy"): [
+        ("HR", -40, 8, "People team", "https://meet.example.com/fernhill"),
+        ("Final", -15, 7, "Head of data engineering", "Fernhill office, floor 4"),
+    ],
+    ("ava.demo@example.com", "Quillstone Software"): [
+        ("Technical", -65, 9, "Backend team lead", "https://meet.example.com/quillstone"),
+    ],
+    ("ava.demo@example.com", "Harborpine Media"): [
+        ("Technical", -48, 10, "QA lead", "Harborpine studio"),
+    ],
+    ("ben.demo@example.com", "Kestrel Robotics"): [
+        ("Technical", 6, 4, "Test lab engineers", "Kestrel Robotics test lab"),
+    ],
+}
+
 
 def seed(session, password, reset=False):
     if not password or len(password) < 8:
@@ -104,6 +124,13 @@ def seed(session, password, reset=False):
                     checklist=[
                         ChecklistItem(label=label, done=done, created_at=history[0].changed_at)
                         for label, done in DEMO_CHECKLISTS.get((email, company), [])
+                    ],
+                    interviews=[
+                        Interview(
+                            kind=kind, interviewer=interviewer, location=location,
+                            scheduled_at=anchor.replace(hour=hour, minute=0) + timedelta(days=days),
+                        )
+                        for kind, days, hour, interviewer, location in DEMO_INTERVIEWS.get((email, company), [])
                     ],
                 ))
                 counts[history[-1].to_status] += 1

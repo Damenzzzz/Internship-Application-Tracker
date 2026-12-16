@@ -60,6 +60,45 @@ export function formatTimestamp(value) {
   return Number.isNaN(date.getTime()) ? "Unknown time" : stampFormat.format(date);
 }
 
+const dayFormat = new Intl.DateTimeFormat("en-GB", { day: "numeric" });
+const monthFormat = new Intl.DateTimeFormat("en-GB", { month: "short" });
+const timeFormat = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" });
+
+export function calendarParts(value) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    return { day: "?", month: "", time: "" };
+  }
+  return { day: dayFormat.format(date), month: monthFormat.format(date), time: timeFormat.format(date) };
+}
+
+export function relativeDay(value) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    return "";
+  }
+  const days = Math.round((Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) - todayUtc()) / DAY_MS);
+  if (days === 0) {
+    return date.getTime() < Date.now() ? "Earlier today" : "Today";
+  }
+  if (days === 1) {
+    return "Tomorrow";
+  }
+  if (days === -1) {
+    return "Yesterday";
+  }
+  return days > 0 ? `In ${plural(days, "day")}` : `${plural(-days, "day")} ago`;
+}
+
+export function toLocalInput(value) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    return "";
+  }
+  const pad = (number) => String(number).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
 export function formatToday() {
   return todayFormat.format(new Date());
 }

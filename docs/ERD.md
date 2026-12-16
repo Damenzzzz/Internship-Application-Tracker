@@ -5,6 +5,7 @@ erDiagram
     users ||--o{ applications : owns
     applications ||--|{ status_history : records
     applications ||--o{ checklist_items : needs
+    applications ||--o{ interviews : schedules
     users {
         integer id PK
         varchar email UK
@@ -29,6 +30,16 @@ erDiagram
         varchar from_status
         varchar to_status
         timestamptz changed_at
+    }
+    interviews {
+        integer id PK
+        integer application_id FK
+        timestamptz scheduled_at
+        varchar kind
+        varchar interviewer
+        varchar location
+        text notes
+        timestamptz created_at
     }
     checklist_items {
         integer id PK
@@ -87,6 +98,21 @@ Added by migration `0003`. One row per document or task an application needs.
 | done | boolean | Server default `false` |
 | created_at | timestamptz | Server default `now()` |
 
+## interviews
+
+Added by migration `0004`. The service accepts a new interview only when the application is no longer `Planned`.
+
+| Column | PostgreSQL type | Rules |
+|---|---|---|
+| id | integer | Primary key |
+| application_id | integer | References applications.id ON DELETE CASCADE |
+| scheduled_at | timestamptz | Required; the API accepts only date-times with a time zone and returns UTC |
+| kind | varchar(20) | `Phone screen`, `Technical`, `HR`, `Onsite` or `Final` |
+| interviewer | varchar(120) | Server default `''` |
+| location | varchar(200) | Server default `''`; a place or a meeting link |
+| notes | text | Server default `''`, `char_length(notes) <= 1000` |
+| created_at | timestamptz | Server default `now()` |
+
 ## Constraints and indexes
 
 | Name | Purpose |
@@ -109,6 +135,11 @@ Added by migration `0003`. One row per document or task an application needs.
 | ck_status_history_to_status | Rejects invalid destination values |
 | ck_status_history_status_changed | Requires a change when a previous status is present |
 | ix_status_history_application_id_changed_at | Supports timeline reads by (application_id, changed_at) |
+| pk_interviews | Identifies an interview |
+| fk_interviews_application_id_applications | Requires an existing application and cascades its deletion |
+| ck_interviews_kind | Restricts the type to the five allowed values |
+| ck_interviews_notes_length | Caps preparation notes at 1,000 characters |
+| ix_interviews_application_id_scheduled_at | Supports one application's interviews in time order |
 | pk_checklist_items | Identifies a checklist item |
 | fk_checklist_items_application_id_applications | Requires an existing application and cascades its deletion |
 | ck_checklist_items_label_nonblank | Rejects empty or space-only labels |

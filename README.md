@@ -45,6 +45,7 @@ CSS 225 Web Programming Fundamentals, final project, topic 11.
 - Status filter executed in PostgreSQL (`GET /api/applications?status=Interview`).
 - Search by company or position and sort by deadline, priority, last update or company name, also in PostgreSQL.
 - A Dream, Target or Backup priority on every application.
+- Interviews per application (date and time, type, interviewer, place or link, preparation notes) and the next three upcoming interviews on the dashboard. Interviews can be added only after the application is `Applied`.
 - A documents checklist per application (CV, cover letter, transcript or any custom task) with progress, quick-add suggestions and up to 20 items.
 - Dashboard: count per status, applications due in the next 14 days, overdue planned applications.
 - Details panel with only the allowed next actions and a timeline of status changes.
@@ -252,6 +253,11 @@ All bodies are JSON. `204` responses have no body. Errors follow the FastAPI sha
 | `PATCH /api/applications/{id}/status` | yes | `status` | `200` application | `401`, `404`, `409`, `422` |
 | `GET /api/applications/{id}/history` | yes | | `200` list, oldest first | `401`, `404` |
 | `POST /api/applications/{id}/next-move` | yes | | `200` `{advice, source}` | `401`, `404` |
+| `GET /api/applications/{id}/interviews` | yes | | `200` list, earliest first | `401`, `404` |
+| `POST /api/applications/{id}/interviews` | yes | `scheduled_at` (ISO date-time with a time zone), `kind` (`Phone screen`, `Technical`, `HR`, `Onsite`, `Final`), optional `interviewer` (120), `location` (200), `notes` (1000) | `201` interview | `401`, `404`, `409` while the application is `Planned`, `422` |
+| `PATCH /api/applications/{id}/interviews/{interview_id}` | yes | any of the fields above | `200` interview | `401`, `404`, `422` |
+| `DELETE /api/applications/{id}/interviews/{interview_id}` | yes | | `204` | `401`, `404` |
+| `GET /api/interviews/upcoming` | yes | optional `?limit=` 1 to 20, default 5 | `200` future interviews of the current user with company and position, earliest first | `401`, `422` |
 | `GET /api/applications/{id}/checklist` | yes | | `200` list, oldest first | `401`, `404` |
 | `POST /api/applications/{id}/checklist` | yes | `label` (1 to 80 characters) | `201` item, `done` false | `401`, `404`, `409` duplicate label or more than 20 items, `422` |
 | `PATCH /api/applications/{id}/checklist/{item_id}` | yes | any of `label`, `done` (true or false) | `200` item | `401`, `404`, `409` duplicate label, `422` |
@@ -307,13 +313,14 @@ Rules and terms:
 
 ## Data model
 
-Four tables. Full column and constraint reference: [`docs/ERD.md`](docs/ERD.md).
+Five tables. Full column and constraint reference: [`docs/ERD.md`](docs/ERD.md).
 
 ```mermaid
 erDiagram
     USERS ||--o{ APPLICATIONS : owns
     APPLICATIONS ||--|{ STATUS_HISTORY : records
     APPLICATIONS ||--o{ CHECKLIST_ITEMS : needs
+    APPLICATIONS ||--o{ INTERVIEWS : schedules
 
     USERS {
         int id PK
@@ -339,6 +346,16 @@ erDiagram
         varchar from_status "NULL only for the creation entry"
         varchar to_status "CHECK one of seven"
         timestamptz changed_at
+    }
+    INTERVIEWS {
+        int id PK
+        int application_id FK "applications.id, ON DELETE CASCADE"
+        timestamptz scheduled_at
+        varchar kind "CHECK one of five interview types"
+        varchar interviewer "max 120, default empty"
+        varchar location "max 200, default empty"
+        text notes "max 1000, default empty"
+        timestamptz created_at
     }
     CHECKLIST_ITEMS {
         int id PK
@@ -408,7 +425,7 @@ python -m pytest -q                       # all tests on the test database
 python -m pytest tests/test_database.py -q  # database tests only
 ```
 
-The current version passed 114 automated tests on PostgreSQL 17 (99 API and 15 database tests). The reference demo preserved an application and its history through a local server restart. In that demo, Next Move returned `source: "claude"` with fictional data and `source: "rules"` with the provider disabled.
+The current version passed 126 automated tests on PostgreSQL 17 (110 API and 16 database tests). The reference demo preserved an application and its history through a local server restart. In that demo, Next Move returned `source: "claude"` with fictional data and `source: "rules"` with the provider disabled.
 
 Run the suite with `python -m pytest` so the repository root is on the import path.
 

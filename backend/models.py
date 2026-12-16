@@ -11,6 +11,8 @@ APPLICATION_STATUSES = ("Planned", "Applied", "Interview", "Offer", "Accepted", 
 _STATUS_VALUES = ", ".join(f"'{status}'" for status in APPLICATION_STATUSES)
 APPLICATION_PRIORITIES = ("Dream", "Target", "Backup")
 _PRIORITY_VALUES = ", ".join(f"'{priority}'" for priority in APPLICATION_PRIORITIES)
+INTERVIEW_KINDS = ("Phone screen", "Technical", "HR", "Onsite", "Final")
+_KIND_VALUES = ", ".join(f"'{kind}'" for kind in INTERVIEW_KINDS)
 
 
 class User(Base):
@@ -67,6 +69,10 @@ class Application(Base):
         back_populates="application", cascade="all, delete-orphan", passive_deletes=True,
         order_by=lambda: ChecklistItem.id,
     )
+    interviews: Mapped[list[Interview]] = relationship(
+        back_populates="application", cascade="all, delete-orphan", passive_deletes=True,
+        order_by=lambda: (Interview.scheduled_at, Interview.id),
+    )
 
 
 class StatusHistory(Base):
@@ -101,3 +107,23 @@ class ChecklistItem(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     application: Mapped[Application] = relationship(back_populates="checklist")
+
+
+class Interview(Base):
+    __tablename__ = "interviews"
+    __table_args__ = (
+        CheckConstraint(f"kind IN ({_KIND_VALUES})", name="kind"),
+        CheckConstraint("char_length(notes) <= 1000", name="notes_length"),
+        Index("ix_interviews_application_id_scheduled_at", "application_id", "scheduled_at"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    application_id: Mapped[int] = mapped_column(ForeignKey("applications.id", ondelete="CASCADE"))
+    scheduled_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    kind: Mapped[str] = mapped_column(String(20))
+    interviewer: Mapped[str] = mapped_column(String(120), default="", server_default="")
+    location: Mapped[str] = mapped_column(String(200), default="", server_default="")
+    notes: Mapped[str] = mapped_column(Text, default="", server_default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    application: Mapped[Application] = relationship(back_populates="interviews")
