@@ -1,0 +1,79 @@
+from __future__ import annotations
+
+from datetime import date, datetime
+
+from sqlalchemy import CheckConstraint, Date, DateTime, ForeignKey, Index, String, Text, func
+from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
+
+from backend.database import Base
+
+APPLICATION_STATUSES = ("Planned", "Applied", "Interview", "Offer", "Accepted", "Declined", "Rejected")
+_STATUS_VALUES = ", ".join(f"'{status}'" for status in APPLICATION_STATUSES)
+
+
+class User(Base):
+    __tablename__ = "users"
+    __table_args__ = (
+        CheckConstraint("email = lower(btrim(email))", name="email_normalised"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    email: Mapped[str] = mapped_column(String(254), unique=True)
+    password_hash: Mapped[str] = mapped_column(String(255))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    applications: Mapped[list[Application]] = relationship(
+        back_populates="user", cascade="all, delete-orphan", passive_deletes=True
+    )
+
+    @validates("email")
+    def normalise_email(self, key, value):
+        return value.strip().lower()
+
+
+class Application(Base):
+    __tablename__ = "applications"
+    __table_args__ = (
+        CheckConstraint("char_length(btrim(company)) > 0", name="company_nonblank"),
+        CheckConstraint("char_length(btrim(position)) > 0", name="position_nonblank"),
+        CheckConstraint("char_length(notes) <= 2000", name="notes_length"),
+        CheckConstraint(f"status IN ({_STATUS_VALUES})", name="status"),
+        Index("ix_applications_user_id_status", "user_id", "status"),
+        Index("ix_applications_user_id_deadline", "user_id", "deadline"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    company: Mapped[str] = mapped_column(String(120))
+    position: Mapped[str] = mapped_column(String(120))
+    deadline: Mapped[date] = mapped_column(Date)
+    notes: Mapped[str] = mapped_column(Text, default="", server_default="")
+    status: Mapped[str] = mapped_column(String(20), server_default="Planned")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+    user: Mapped[User] = relationship(back_populates="applications")
+    history: Mapped[list[StatusHistory]] = relationship(
+        back_populates="application", cascade="all, delete-orphan", passive_deletes=True,
+        order_by=lambda: (StatusHistory.changed_at, StatusHistory.id),
+    )
+
+
+class StatusHistory(Base):
+    __tablename__ = "status_history"
+    __table_args__ = (
+        CheckConstraint(f"from_status IN ({_STATUS_VALUES})", name="from_status"),
+        CheckConstraint(f"to_status IN ({_STATUS_VALUES})", name="to_status"),
+        CheckConstraint("from_status IS NULL OR from_status <> to_status", name="status_changed"),
+        Index("ix_status_history_application_id_changed_at", "application_id", "changed_at"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    application_id: Mapped[int] = mapped_column(ForeignKey("applications.id", ondelete="CASCADE"))
+    from_status: Mapped[str | None] = mapped_column(String(20))
+    to_status: Mapped[str] = mapped_column(String(20))
+    changed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    application: Mapped[Application] = relationship(back_populates="history")
