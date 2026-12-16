@@ -1,4 +1,4 @@
-import { calendarParts, dueLabel, formatDeadline, formatTimestamp, relativeDay } from "./dates.js";
+import { calendarParts, dueLabel, formatDeadline, formatTimestamp, formatWeek, relativeDay } from "./dates.js";
 import {
   NEXT_ACTIONS,
   ROUTE_STOPS,
@@ -607,5 +607,74 @@ export function adviceView(result) {
   return [
     el("p", { className: "advice-text", text: String(result?.advice || "No suggestion was returned.") }),
     el("p", { className: "advice-source" }, [hiddenText("Source: "), el("span", { className: "badge", text: source })]),
+  ];
+}
+
+function percent(part, whole) {
+  return whole ? Math.round((part / whole) * 100) : 0;
+}
+
+export function insightsView(analytics) {
+  const funnel = analytics.funnel || [];
+  const weekly = analytics.weekly || [];
+  const applied = funnel[0]?.count || 0;
+  if (!applied) {
+    return [
+      el("p", {
+        className: "agenda-empty",
+        text: "Insights appear once you mark your first application as applied.",
+      }),
+    ];
+  }
+
+  const funnelList = el(
+    "ol",
+    { className: "funnel", role: "list", "aria-label": "How far your applications got" },
+    funnel.map((step, index) => {
+      const share = percent(step.count, applied);
+      const summary = index === 0 ? `${step.count} applied` : `${step.count}, ${share}% of applied`;
+      return el("li", { className: "funnel-row", title: `${step.stage}: ${summary}` }, [
+        el("span", { className: "funnel-stage", text: step.stage }),
+        el("span", { className: "funnel-track", "aria-hidden": "true" }, [
+          el("span", { className: "funnel-fill", style: `width: ${Math.max(share, step.count ? 2 : 0)}%` }),
+        ]),
+        el("span", { className: "funnel-value" }, [
+          String(step.count),
+          index === 0 ? null : el("span", { className: "funnel-share", text: ` ${share}%` }),
+          hiddenText(index === 0 ? " applied" : " of applied"),
+        ]),
+      ]);
+    }),
+  );
+
+  const sent = weekly.reduce((sum, week) => sum + week.count, 0);
+  const highest = Math.max(1, ...weekly.map((week) => week.count));
+  const weeks = el(
+    "ol",
+    { className: "weekly", role: "list", "aria-label": "Applications sent per week" },
+    weekly.map((week) => {
+      const label = `Week of ${formatWeek(week.week_start)}: ${week.count} sent`;
+      return el("li", { className: "weekly-week", title: label }, [
+        el("span", { className: "weekly-column", "aria-hidden": "true" }, [
+          el("span", {
+            className: "weekly-bar",
+            style: `height: ${week.count ? Math.max(8, percent(week.count, highest)) : 0}%`,
+          }),
+        ]),
+        el("span", { className: "weekly-label", "aria-hidden": "true", text: formatWeek(week.week_start) }),
+        hiddenText(label),
+      ]);
+    }),
+  );
+
+  return [
+    el("div", { className: "insight" }, [
+      el("p", { className: "insight-title", text: "How far applications got" }),
+      funnelList,
+    ]),
+    el("div", { className: "insight" }, [
+      el("p", { className: "insight-title" }, [`Sent per week · ${sent} in the last ${weekly.length} weeks`]),
+      weeks,
+    ]),
   ];
 }

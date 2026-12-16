@@ -50,6 +50,7 @@ CSS 225 Web Programming Fundamentals, final project, topic 11.
 - Interviews per application (date and time, type, interviewer, place or link, preparation notes) and the next three upcoming interviews on the dashboard. Interviews can be added only after the application is `Applied`.
 - A documents checklist per application (CV, cover letter, transcript or any custom task) with progress, quick-add suggestions and up to 20 items.
 - Dashboard: count per status, applications due in the next 14 days, overdue planned applications.
+- Insights on the dashboard: how many applications reached Applied, Interview, Offer and Accepted (with the share of applied), and how many were sent per week over the last 8 weeks. Both come from `status_history`.
 - Details panel with only the allowed next actions and a timeline of status changes.
 - Visible loading, success, empty and error states.
 - Demo seed with two accounts (11 and 3 applications) for the defence.
@@ -267,6 +268,7 @@ All bodies are JSON. `204` responses have no body. Errors follow the FastAPI sha
 | `POST /api/applications/{id}/checklist` | yes | `label` (1 to 80 characters) | `201` item, `done` false | `401`, `404`, `409` duplicate label or more than 20 items, `422` |
 | `PATCH /api/applications/{id}/checklist/{item_id}` | yes | any of `label`, `done` (true or false) | `200` item | `401`, `404`, `409` duplicate label, `422` |
 | `DELETE /api/applications/{id}/checklist/{item_id}` | yes | | `204` | `401`, `404` |
+| `GET /api/analytics` | yes | | `200` `{total, funnel, weekly}`: applications that reached each stage and applications sent per week (8 weeks, Monday start, UTC) | `401` |
 | `GET /api/logos/{host}` | no | | `200` image, cached by the browser for 7 days | `404` no logo or not a valid host |
 
 Field rules: email is valid, at most 254 characters, stored trimmed and lowercased; password 8 to 128 characters; company and position 1 to 120 characters after trimming; deadline is an ISO date `YYYY-MM-DD`; notes at most 2000 characters, default empty; website is stored as a lowercase host without `https://`, `www.` or a path, so `https://www.Stripe.com/jobs` becomes `stripe.com`. Request bodies reject unknown fields, so sending `status` to the edit endpoint or a `user_id` anywhere returns `422`.
@@ -437,7 +439,7 @@ python -m pytest -q                       # all tests on the test database
 python -m pytest tests/test_database.py -q  # database tests only
 ```
 
-The current version passed 162 automated tests on PostgreSQL 17 (144 API and 18 database tests). The reference demo preserved an application and its history through a local server restart. In that demo, Next Move returned `source: "claude"` with fictional data and `source: "rules"` with the provider disabled.
+The current version passed 166 automated tests on PostgreSQL 17 (148 API and 18 database tests). The reference demo preserved an application and its history through a local server restart. In that demo, Next Move returned `source: "claude"` with fictional data and `source: "rules"` with the provider disabled.
 
 Run the suite with `python -m pytest` so the repository root is on the import path.
 
@@ -532,7 +534,7 @@ backend/
   models.py          User, Application, StatusHistory, APPLICATION_STATUSES
   routers/           HTTP endpoints for auth and applications
   schemas/           Pydantic request and response models
-  services/          auth, applications (transitions, history), advice, logos, errors
+  services/          auth, applications (transitions, history), analytics, advice, logos, errors
 alembic/             migration environment and versions/0001_initial_schema.py
 alembic.ini
 scripts/seed_demo.py demo accounts and data

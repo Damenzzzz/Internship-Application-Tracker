@@ -4,7 +4,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from backend.routers import applications, auth, checklist, interviews, logos, profile
+from backend.routers import analytics, applications, auth, checklist, interviews, logos, profile
 from backend.services.errors import ServiceError
 
 FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
@@ -18,6 +18,7 @@ app.include_router(checklist.router)
 app.include_router(interviews.router)
 app.include_router(interviews.upcoming_router)
 app.include_router(logos.router)
+app.include_router(analytics.router)
 
 
 @app.exception_handler(ServiceError)

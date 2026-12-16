@@ -16,6 +16,8 @@ const stampFormat = new Intl.DateTimeFormat("en-GB", {
   minute: "2-digit",
 });
 
+const weekFormat = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
+
 const todayFormat = new Intl.DateTimeFormat("en-GB", {
   weekday: "long",
   day: "numeric",
@@ -128,4 +130,9 @@ export function dueLabel(deadline, status, isFinalStatus) {
     return { text: `Overdue by ${plural(-days, "day")}`, tone: "late" };
   }
   return { text: `Deadline passed ${plural(-days, "day")} ago`, tone: "calm" };
+}
+
+export function formatWeek(value) {
+  const start = parseIsoDate(value);
+  return start === null ? "" : weekFormat.format(new Date(start));
 }
