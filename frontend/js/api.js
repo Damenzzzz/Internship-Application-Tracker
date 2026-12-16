@@ -147,6 +147,10 @@ export async function request(method, path, body) {
 export const api = {
   register: (email, password) => request("POST", "/api/auth/register", { email, password }),
   login: (email, password) => request("POST", "/api/auth/login", { email, password }),
+  getProfile: () => request("GET", "/api/me"),
+  updateProfile: (fields) => request("PATCH", "/api/me", fields),
+  changePassword: (currentPassword, newPassword) =>
+    request("POST", "/api/me/password", { current_password: currentPassword, new_password: newPassword }),
   listApplications: ({ status, query, sort } = {}) => {
     const params = new URLSearchParams();
     if (status) {

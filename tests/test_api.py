@@ -805,3 +805,81 @@ def test_upcoming_interviews_skip_past_ones_and_respect_limit(client, register_a
     assert upcoming.json()[0]["status"] == "Applied"
     assert len(limited.json()) == 2
     assert invalid.status_code == 422
+
+
+def test_profile_starts_empty_and_can_be_updated(client, register_and_login):
+    headers = register_and_login("ava.demo@example.com")
+
+    empty = client.get("/api/me", headers=headers)
+    updated = client.patch(
+        "/api/me",
+        json={
+            "full_name": "  Ava Demo ",
+            "university": "Demo University of Technology",
+            "major": "Computer Science",
+            "graduation_year": 2027,
+            "target_role": "Data or backend internship",
+        },
+        headers=headers,
+    )
+    partial = client.patch("/api/me", json={"major": "", "graduation_year": None}, headers=headers)
+
+    assert empty.status_code == 200
+    assert empty.json()["email"] == "ava.demo@example.com"
+    assert empty.json()["full_name"] == "" and empty.json()["graduation_year"] is None
+    assert updated.status_code == 200
+    assert updated.json()["full_name"] == "Ava Demo"
+    assert partial.json()["major"] == ""
+    assert partial.json()["graduation_year"] is None
+    assert partial.json()["university"] == "Demo University of Technology"
+    assert client.get("/api/me").status_code == 401
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"graduation_year": 1989},
+        {"graduation_year": 2101},
+        {"graduation_year": "2027"},
+        {"full_name": "x" * 121},
+        {"full_name": None},
+        {"email": "new@example.com"},
+        {"password_hash": "x"},
+    ],
+)
+def test_profile_rejects_invalid_fields(client, register_and_login, payload):
+    headers = register_and_login("ava.demo@example.com")
+
+    response = client.patch("/api/me", json=payload, headers=headers)
+
+    assert response.status_code == 422
+
+
+def test_profile_changes_only_the_signed_in_user(client, register_and_login):
+    ava = register_and_login("ava.demo@example.com")
+    ben = register_and_login("ben.demo@example.com")
+
+    client.patch("/api/me", json={"full_name": "Ben Demo"}, headers=ben)
+
+    assert client.get("/api/me", headers=ava).json()["full_name"] == ""
+    assert client.get("/api/me", headers=ben).json()["full_name"] == "Ben Demo"
+
+
+def test_password_change_requires_current_password(client, register_and_login):
+    headers = register_and_login("ava.demo@example.com")
+    new_password = "brand-new-horse-77"
+
+    wrong = client.post("/api/me/password", json={"current_password": "wrong-one", "new_password": new_password}, headers=headers)
+    same = client.post("/api/me/password", json={"current_password": PASSWORD, "new_password": PASSWORD}, headers=headers)
+    short = client.post("/api/me/password", json={"current_password": PASSWORD, "new_password": "short"}, headers=headers)
+    changed = client.post("/api/me/password", json={"current_password": PASSWORD, "new_password": new_password}, headers=headers)
+    old_login = client.post("/api/auth/login", json={"email": "ava.demo@example.com", "password": PASSWORD})
+    new_login = client.post("/api/auth/login", json={"email": "ava.demo@example.com", "password": new_password})
+
+    assert wrong.status_code == 400
+    assert wrong.json() == {"detail": "Current password is incorrect."}
+    assert same.status_code == 400
+    assert short.status_code == 422
+    assert changed.status_code == 204
+    assert old_login.status_code == 401
+    assert new_login.status_code == 200

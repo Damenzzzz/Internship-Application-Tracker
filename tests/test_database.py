@@ -111,6 +111,15 @@ def test_email_unique_and_normalised(session):
                         {"hash": password_hash})
 
 
+def test_profile_columns_default_empty_and_year_is_checked(session):
+    user = add_user(session)
+    assert (user.full_name, user.university, user.major, user.target_role, user.graduation_year) == (
+        "", "", "", "", None,
+    )
+    with pytest.raises(IntegrityError), session.begin_nested():
+        session.execute(text("UPDATE users SET graduation_year = 1900 WHERE id = :id"), {"id": user.id})
+
+
 def test_status_check_rejects_unknown_value(session):
     user = add_user(session)
     with pytest.raises(IntegrityError):
@@ -213,6 +222,7 @@ def test_seed_creates_two_accounts_with_valid_histories(session):
     now = datetime.now(UTC)
     ava, ben = session.scalars(select(User).order_by(User.email)).all()
     assert (ava.email, ben.email) == ("ava.demo@example.com", "ben.demo@example.com")
+    assert (ava.full_name, ben.full_name) == ("Ava Demo", "Ben Demo")
     assert len(ava.applications) == 11
     assert {app.status for app in ava.applications} == set(APPLICATION_STATUSES)
     assert sorted(app.status for app in ben.applications) == ["Applied", "Interview", "Planned"]
