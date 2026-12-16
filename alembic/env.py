@@ -12,9 +12,13 @@ if url:
     os.environ.setdefault("DATABASE_URL", url)
     config.set_main_option("sqlalchemy.url", url.replace("%", "%%"))
 
-from backend.models import Base
+def model_metadata():
+    from backend.models import Base
 
-target_metadata = Base.metadata
+    return Base.metadata
+
+
+target_metadata = model_metadata()
 if config.config_file_name:
     fileConfig(config.config_file_name, disable_existing_loggers=False)
 

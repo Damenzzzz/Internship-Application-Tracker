@@ -8,17 +8,19 @@ from alembic.autogenerate import compare_metadata
 from alembic.config import Config
 from alembic.migration import MigrationContext
 from argon2 import PasswordHasher
-from dotenv import load_dotenv
+from dotenv import dotenv_values
 from sqlalchemy import create_engine, delete, func, inspect, select, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-load_dotenv()
-TEST_DATABASE_URL = os.getenv("TEST_DATABASE_URL")
-if not TEST_DATABASE_URL:
+if not (os.getenv("TEST_DATABASE_URL") or dotenv_values().get("TEST_DATABASE_URL")):
     pytest.skip("TEST_DATABASE_URL is required for database tests", allow_module_level=True)
 
+from backend.models import APPLICATION_STATUSES, Application, Base, StatusHistory, User
+from scripts.seed_demo import seed
+
+TEST_DATABASE_URL = os.environ["TEST_DATABASE_URL"]
 development_url = os.getenv("DATABASE_URL")
 if not development_url:
     pytest.fail("DATABASE_URL is required to verify test database isolation")
@@ -31,11 +33,6 @@ if (development.host, development.port, development.database) == (
     pytest.fail("TEST_DATABASE_URL must point to a separate database from DATABASE_URL")
 if not development.database or not test_url.database or development.database == test_url.database:
     pytest.fail("DATABASE_URL and TEST_DATABASE_URL must specify different database names")
-os.environ["DATABASE_URL"] = TEST_DATABASE_URL
-
-from backend.models import APPLICATION_STATUSES, Application, Base, StatusHistory, User
-from scripts.seed_demo import seed
-
 engine = create_engine(test_url)
 config = Config("alembic.ini")
 config.set_main_option("sqlalchemy.url", TEST_DATABASE_URL.replace("%", "%%"))
