@@ -21,6 +21,7 @@ AI coding assistants, mainly Anthropic Claude models used through Claude Code, a
 
 - **Planning:** reading the course handbook, comparing candidate topics and architectures, and proposing the split into database, backend and frontend parts with an API contract and a schema contract.
 - **Code:** drafting substantial parts of the backend (configuration, security, schemas, services, the Next Move service) and reference material for the database and frontend parts.
+- **Later features:** drafting priority, search and sort, the documents checklist, interviews, the profile and password change, company logos, insights, and the Docker deployment, each with its tests and documentation.
 - **Tests:** drafting automated tests and the verification checklists.
 - **Documentation:** drafting this statement, the README, the ER diagram text, the task briefs for each member, and a study guide for the defence.
 - **Slides:** drafting the defence presentation and speaker notes.

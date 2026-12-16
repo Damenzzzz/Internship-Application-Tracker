@@ -503,6 +503,15 @@ To update a running server: `git pull && docker compose up -d --build`.
 6. Reload the page, then stop and restart `uvicorn` and reload again. The record and its history are still there, because they live in PostgreSQL.
 7. Click **Delete**, confirm. "Application deleted." The record and its history are gone.
 
+### Added features
+
+1. **Search, sort and priority.** Type `ledger` in the search box: only Orchard Ledger stays. Clear it, choose **Priority** in the sort menu: Dream files come first.
+2. **Documents.** Open Kestrel Robotics. Under **Documents**, tick `Cover letter`, add `Portfolio` with a quick-add chip, then remove it. The progress line changes each time.
+3. **Interviews.** Open Tidewater Freight. Its next interview is also in **Upcoming interviews** on the dashboard. Click **Schedule interview**, add one for tomorrow and see it appear in both places.
+4. **Company logo.** Open any file, click **Edit** and enter `https://www.github.com/careers` as the website. After saving, the website shows as `github.com` and the logo appears on the folder tab and next to the company name. A made-up domain keeps the first letter instead.
+5. **Insights.** Mark a `Planned` file as applied. In **Insights** the Applied count and this week's bar grow by one.
+6. **Profile.** Click your name in the header, change the university, save. The header shows the new initials and name. The same dialog changes the password; a wrong current password is rejected.
+
 ### Invalid action: a forbidden transition
 
 The interface shows only allowed buttons, so test the rule directly against the API. In <http://127.0.0.1:8000/docs>, click **Authorize** and paste Ava's token, or use `curl`:
