@@ -392,7 +392,7 @@ python -m pytest -q                       # all tests on the test database
 python -m pytest tests/test_database.py -q  # database tests only
 ```
 
-The three-branch integration passed 98 automated tests on PostgreSQL 17 (87 API and 11 database tests). The reference demo preserved an application and its history through a local server restart. In that demo, Next Move returned `source: "claude"` with fictional data and `source: "rules"` with the provider disabled.
+The three-branch integration passed 100 automated tests on PostgreSQL 17 (87 API and 13 database tests). The reference demo preserved an application and its history through a local server restart. In that demo, Next Move returned `source: "claude"` with fictional data and `source: "rules"` with the provider disabled.
 
 Run the suite with `python -m pytest` so the repository root is on the import path.
 

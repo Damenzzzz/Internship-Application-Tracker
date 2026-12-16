@@ -4,38 +4,45 @@ from collections import Counter
 from datetime import UTC, datetime, timedelta
 
 from argon2 import PasswordHasher
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 
 from backend.database import SessionLocal
 from backend.models import APPLICATION_STATUSES, Application, StatusHistory, User
 
+SEED_LOCK_KEY = 225_011
+
 DEMO_DATA = {
     "ava.demo@example.com": [
-        ("Quillfern Logic", "Data Analyst Intern", 12, "", [("Planned", 6)]),
-        ("Tidequartz Labs", "Backend Developer Intern", 3, "Review the role.", [("Planned", 4)]),
-        ("Kestrelmint Robotics", "QA Engineering Intern", -2, "", [("Planned", 20)]),
-        ("Plumridge Circuits", "Hardware Intern", -15, "Career fair referral.",
+        ("Bluepeak Labs", "Data Analyst Intern", 12, "Prepare a SQL case study.", [("Planned", 6)]),
+        ("Kestrel Robotics", "Embedded Software Intern", 3, "Cover letter draft is ready.",
+         [("Planned", 4)]),
+        ("Lumenfield Health", "QA Engineering Intern", -2, "", [("Planned", 20)]),
+        ("Orchard Ledger", "Backend Developer Intern", -15, "Referral from the career fair.",
          [("Planned", 25), ("Applied", 18)]),
-        ("Lumenbramble Health", "Data Intern", 6, "",
+        ("Saltmarsh Studio", "Frontend Developer Intern", 6, "",
          [("Planned", 10), ("Applied", 4)]),
-        ("Cloverquill Ledger", "Analytics Intern", -30, "Prepare a SQL case study.",
+        ("Tidewater Freight", "Operations Analyst Intern", -30,
+         "Second interview with the logistics team.",
          [("Planned", 40), ("Applied", 33), ("Interview", 20)]),
-        ("Saltpetal Studio", "Design Intern", -50, "Review start dates.",
+        ("Fernhill Energy", "Data Engineering Intern", -50,
+         "Offer letter expires at the end of the month.",
          [("Planned", 60), ("Applied", 52), ("Interview", 40), ("Offer", 12)]),
-        ("Harborplum Freight", "Operations Intern", -78, "",
+        ("Quillstone Software", "Backend Developer Intern", -78,
+         "Start date confirmed for the summer term.",
          [("Planned", 90), ("Applied", 80), ("Interview", 65), ("Offer", 35), ("Accepted", 30)]),
-        ("Fernorbit Energy", "Engineering Intern", -72, "Schedule conflict.",
+        ("Marigold Mobility", "Mobile Developer Intern", -72, "",
          [("Planned", 85), ("Applied", 75), ("Interview", 60), ("Offer", 33), ("Declined", 28)]),
-        ("Marigoldrift Mobility", "Product Intern", -36, "",
+        ("Ridgeway Data", "Machine Learning Intern", -36, "Ask for feedback on the take-home task.",
          [("Planned", 45), ("Applied", 38), ("Rejected", 26)]),
-        ("Granitebloom Data", "Database Intern", -58, "Practice joins.",
+        ("Harborpine Media", "QA Engineering Intern", -58, "",
          [("Planned", 70), ("Applied", 62), ("Interview", 48), ("Rejected", 41)]),
     ],
     "ben.demo@example.com": [
-        ("Pinequartz Media", "Design Intern", 9, "", [("Planned", 3)]),
-        ("Thistlebyte Orchard", "QA Intern", -5, "Portfolio sent.",
+        ("Granitegate Security", "Security Analyst Intern", 9,
+         "Read the team's public engineering blog.", [("Planned", 3)]),
+        ("Bluepeak Labs", "Backend Developer Intern", -5, "",
          [("Planned", 15), ("Applied", 9)]),
-        ("Birchplume Systems", "Software Intern", -20, "Review algorithms.",
+        ("Kestrel Robotics", "QA Engineering Intern", -20, "Prepare questions about the test lab.",
          [("Planned", 30), ("Applied", 24), ("Interview", 11)]),
     ],
 }
@@ -50,6 +57,7 @@ def seed(session, password, reset=False):
     hasher = PasswordHasher()
     demo_filter = User.email.in_(list(DEMO_DATA))
     with session.begin():
+        session.execute(select(func.pg_advisory_xact_lock(SEED_LOCK_KEY)))
         if reset:
             session.execute(delete(User).where(demo_filter))
         elif session.scalar(select(User.id).where(demo_filter).limit(1)) is not None:
