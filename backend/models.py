@@ -9,6 +9,8 @@ from backend.database import Base
 
 APPLICATION_STATUSES = ("Planned", "Applied", "Interview", "Offer", "Accepted", "Declined", "Rejected")
 _STATUS_VALUES = ", ".join(f"'{status}'" for status in APPLICATION_STATUSES)
+APPLICATION_PRIORITIES = ("Dream", "Target", "Backup")
+_PRIORITY_VALUES = ", ".join(f"'{priority}'" for priority in APPLICATION_PRIORITIES)
 
 
 class User(Base):
@@ -38,6 +40,7 @@ class Application(Base):
         CheckConstraint("char_length(btrim(position)) > 0", name="position_nonblank"),
         CheckConstraint("char_length(notes) <= 2000", name="notes_length"),
         CheckConstraint(f"status IN ({_STATUS_VALUES})", name="status"),
+        CheckConstraint(f"priority IN ({_PRIORITY_VALUES})", name="priority"),
         Index("ix_applications_user_id_status", "user_id", "status"),
         Index("ix_applications_user_id_deadline", "user_id", "deadline"),
     )
@@ -49,6 +52,7 @@ class Application(Base):
     deadline: Mapped[date] = mapped_column(Date)
     notes: Mapped[str] = mapped_column(Text, default="", server_default="")
     status: Mapped[str] = mapped_column(String(20), server_default="Planned")
+    priority: Mapped[str] = mapped_column(String(10), default="Target", server_default="Target")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()

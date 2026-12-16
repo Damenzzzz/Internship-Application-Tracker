@@ -65,6 +65,19 @@ function companyInitial(company) {
   return letter ? letter.toUpperCase() : "?";
 }
 
+export const PRIORITY_NOTES = {
+  Dream: "The role I want most",
+  Target: "A realistic, good fit",
+  Backup: "A safety option",
+};
+
+function priorityMark(priority) {
+  if (!priority || priority === "Target") {
+    return null;
+  }
+  return el("span", { className: `priority priority-${priority.toLowerCase()}` }, [hiddenText("Priority "), priority]);
+}
+
 export function folderCard(application, selectedId) {
   const due = dueLabel(application.deadline, application.status, isFinal(application.status));
   const isSelected = String(application.id) === String(selectedId);
@@ -85,6 +98,7 @@ export function folderCard(application, selectedId) {
           el("span", { className: "folder-meta" }, [
             el("span", { className: "folder-deadline" }, [hiddenText("Deadline "), formatDeadline(application.deadline)]),
             due ? el("span", { className: `due due-${due.tone}`, text: due.text }) : null,
+            priorityMark(application.priority),
           ]),
         ]),
         el("span", { className: "folder-side" }, [stamp(application.status), routeTicks(application.status)]),
@@ -127,6 +141,14 @@ export function emptyFolder({ onCreate }) {
       text: "Open a file for the first internship you are considering. Add the company, the role and the deadline, then move it forward as replies arrive.",
     }),
     el("button", { type: "button", className: "button button-primary", text: "Add your first application", onclick: onCreate }),
+  ]);
+}
+
+export function emptySearch(query, { onClear }) {
+  return el("div", { className: "empty empty-filtered" }, [
+    el("p", { className: "empty-title", text: `No files match “${query}”.` }),
+    el("p", { className: "empty-text", text: "Search looks at the company name and the position. Try a shorter word." }),
+    el("button", { type: "button", className: "button button-ghost", text: "Clear search", onclick: onClear }),
   ]);
 }
 
@@ -267,6 +289,13 @@ export function detailsView(application, history, handlers, options = {}) {
       el("dd", {}, [
         formatDeadline(application.deadline),
         due ? el("span", { className: `due due-${due.tone}`, text: due.text }) : null,
+      ]),
+    ]),
+    el("div", {}, [
+      el("dt", { text: "Priority" }),
+      el("dd", {}, [
+        el("span", { className: `priority-name priority-${String(application.priority || "Target").toLowerCase()}`, text: application.priority || "Target" }),
+        el("span", { className: "fact-note", text: PRIORITY_NOTES[application.priority] || "" }),
       ]),
     ]),
     el("div", {}, [el("dt", { text: "Opened" }), el("dd", { text: formatTimestamp(application.created_at) })]),

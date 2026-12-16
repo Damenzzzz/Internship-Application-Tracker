@@ -112,6 +112,20 @@ def test_status_check_rejects_unknown_value(session):
         ), {"owner": user.id})
 
 
+def test_priority_defaults_to_target_and_rejects_unknown_value(session):
+    user = add_user(session)
+    priority = session.execute(text(
+        "INSERT INTO applications (user_id, company, position, deadline) "
+        "VALUES (:owner, 'Quillfern Logic', 'Intern', CURRENT_DATE) RETURNING priority"
+    ), {"owner": user.id}).scalar_one()
+    assert priority == "Target"
+    with pytest.raises(IntegrityError), session.begin_nested():
+        session.execute(text(
+            "INSERT INTO applications (user_id, company, position, deadline, priority) "
+            "VALUES (:owner, 'Quillfern Logic', 'Intern', CURRENT_DATE, 'Urgent')"
+        ), {"owner": user.id})
+
+
 def test_required_fields_and_limits(session):
     user = add_user(session)
     values = dict(user_id=user.id, company="Quillfern Logic", position="Intern", deadline=date.today())
@@ -166,6 +180,7 @@ def test_seed_creates_two_accounts_with_valid_histories(session):
     assert len(ava.applications) == 11
     assert {app.status for app in ava.applications} == set(APPLICATION_STATUSES)
     assert sorted(app.status for app in ben.applications) == ["Applied", "Interview", "Planned"]
+    assert {app.priority for app in ava.applications} == {"Dream", "Target", "Backup"}
     for user in (ava, ben):
         for app in user.applications:
             first = app.history[0]

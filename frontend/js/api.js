@@ -146,8 +146,20 @@ export async function request(method, path, body) {
 export const api = {
   register: (email, password) => request("POST", "/api/auth/register", { email, password }),
   login: (email, password) => request("POST", "/api/auth/login", { email, password }),
-  listApplications: (status) =>
-    request("GET", status ? `/api/applications?status=${encodeURIComponent(status)}` : "/api/applications"),
+  listApplications: ({ status, query, sort } = {}) => {
+    const params = new URLSearchParams();
+    if (status) {
+      params.set("status", status);
+    }
+    if (query) {
+      params.set("q", query);
+    }
+    if (sort && sort !== "deadline") {
+      params.set("sort", sort);
+    }
+    const suffix = params.toString();
+    return request("GET", suffix ? `/api/applications?${suffix}` : "/api/applications");
+  },
   getApplication: (id) => request("GET", `/api/applications/${encodeURIComponent(id)}`),
   createApplication: (fields) => request("POST", "/api/applications", fields),
   updateApplication: (id, fields) => request("PATCH", `/api/applications/${encodeURIComponent(id)}`, fields),
