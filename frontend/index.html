@@ -3,84 +3,210 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="A private file for every internship application: deadlines, status and history in one place.">
+  <meta name="color-scheme" content="light">
   <title>Internship Dossier</title>
-  <link rel="icon" href="/static/img/favicon.svg">
+  <link rel="icon" href="/static/img/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/static/css/styles.css">
   <script type="module" src="/static/js/app.js"></script>
 </head>
 <body>
-<header>
-  <h1><img src="/static/img/favicon.svg" width="36" alt="">Internship Dossier</h1>
-  <time id="today"></time>
-  <div id="identity" hidden><span id="email"></span><button id="logout">Log out</button></div>
-</header>
-<main>
-  <section id="auth" hidden>
-    <div class="cover">
-      <small>Personal files &nbsp; / &nbsp; 01</small>
-      <h2>From first draft<br>to <em>first offer.</em></h2>
-      <p>Keep your internship applications, deadlines and interview notes together.</p>
-      <img src="/static/img/dossier-stack.svg" alt="">
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="masthead">
+    <div class="masthead-inner">
+      <div class="masthead-brand">
+        <img class="masthead-mark" src="/static/img/favicon.svg" alt="" width="36" height="36">
+        <h1 class="masthead-title">Internship Dossier</h1>
+      </div>
+      <p class="masthead-date"><time id="today"></time></p>
+      <div class="masthead-session" id="session-bar" hidden>
+        <p class="session-holder"><span class="session-label">File holder</span> <span id="session-email" class="session-email"></span></p>
+        <button type="button" class="button button-ghost button-small" id="logout-button">Log out</button>
+      </div>
     </div>
-    <form id="credentials" novalidate>
-      <nav aria-label="Account access">
-        <button type="button" id="signin" aria-pressed="true">Sign in</button>
-        <button type="button" id="signup" aria-pressed="false">Create account</button>
+    <div class="double-rule" aria-hidden="true"></div>
+  </header>
+
+  <main id="main" tabindex="-1">
+    <noscript><p class="noscript">This dossier needs JavaScript to load your applications.</p></noscript>
+
+    <section id="auth-view" class="auth" aria-labelledby="auth-title" hidden>
+      <figure class="auth-art">
+        <picture>
+          <source srcset="/static/img/dossier-desk.webp" type="image/webp">
+          <img src="/static/img/dossier-desk.jpg" width="1200" height="1500" alt="A stack of cream application folders on a dark blue desk, the top file stamped Applied in cobalt ink.">
+        </picture>
+        <figcaption class="auth-art-caption">
+          <span class="caption-line">One file per opportunity.</span>
+          <span class="caption-line">Every step on the record.</span>
+        </figcaption>
+      </figure>
+
+      <div class="auth-desk">
+        <p class="auth-kicker">Private application file</p>
+        <h2 id="auth-title" class="auth-title">Every internship application, on the record.</h2>
+        <p class="auth-lede">Log the company, the role and the deadline. Move each file from Planned to Offer and see the full path it took.</p>
+
+        <p id="auth-notice" class="notice" role="status" hidden></p>
+
+        <div class="auth-card">
+          <div class="auth-tabs" role="tablist" aria-label="Account">
+            <button type="button" role="tab" class="auth-tab" id="tab-signin" data-tab="signin" aria-controls="panel-signin" aria-selected="true">Sign in</button>
+            <button type="button" role="tab" class="auth-tab" id="tab-register" data-tab="register" aria-controls="panel-register" aria-selected="false" tabindex="-1">Create account</button>
+          </div>
+
+          <div role="tabpanel" id="panel-signin" class="auth-panel" aria-labelledby="tab-signin">
+            <form id="signin-form" class="form" novalidate>
+              <p class="form-error" role="alert" hidden></p>
+              <div class="field">
+                <label for="signin-email">Email</label>
+                <input id="signin-email" name="email" type="email" autocomplete="username" inputmode="email" maxlength="254" placeholder="student@example.com" aria-describedby="signin-email-error" required>
+                <p class="field-error" id="signin-email-error" data-error-for="email"></p>
+              </div>
+              <div class="field">
+                <label for="signin-password">Password</label>
+                <input id="signin-password" name="password" type="password" autocomplete="current-password" maxlength="128" aria-describedby="signin-password-error" required>
+                <p class="field-error" id="signin-password-error" data-error-for="password"></p>
+              </div>
+              <button type="submit" class="button button-primary button-wide" id="signin-submit">Sign in</button>
+            </form>
+          </div>
+
+          <div role="tabpanel" id="panel-register" class="auth-panel" aria-labelledby="tab-register" hidden>
+            <form id="register-form" class="form" novalidate>
+              <p class="form-error" role="alert" hidden></p>
+              <div class="field">
+                <label for="register-email">Email</label>
+                <input id="register-email" name="email" type="email" autocomplete="email" inputmode="email" maxlength="254" placeholder="student@example.com" aria-describedby="register-email-error" required>
+                <p class="field-error" id="register-email-error" data-error-for="email"></p>
+              </div>
+              <div class="field">
+                <label for="register-password">Password</label>
+                <input id="register-password" name="password" type="password" autocomplete="new-password" minlength="8" maxlength="128" aria-describedby="register-password-hint register-password-error" required>
+                <p class="field-hint" id="register-password-hint">8 to 128 characters.</p>
+                <p class="field-error" id="register-password-error" data-error-for="password"></p>
+              </div>
+              <button type="submit" class="button button-primary button-wide" id="register-submit">Create account</button>
+            </form>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="app-view" class="desk" aria-labelledby="ledger-title" hidden>
+      <div id="banner" class="banner" role="alert" hidden>
+        <p id="banner-message" class="banner-message"></p>
+        <button type="button" id="banner-retry" class="button button-light button-small">Try again</button>
+      </div>
+
+      <section class="ledger" aria-labelledby="ledger-title">
+        <div class="ledger-head">
+          <div>
+            <h2 id="ledger-title" class="section-title" tabindex="-1">Ledger</h2>
+            <p id="ledger-total" class="ledger-total"></p>
+          </div>
+          <button type="button" class="button button-primary" id="new-application">New application</button>
+        </div>
+        <dl id="ledger-figures" class="ledger-figures"></dl>
+        <div id="ledger-bar" class="ledger-bar" aria-hidden="true"></div>
+        <dl class="ledger-alerts">
+          <div class="alert-figure">
+            <dt>Due in the next 14 days</dt>
+            <dd id="due-soon">0</dd>
+          </div>
+          <div class="alert-figure" id="overdue-figure">
+            <dt>Overdue</dt>
+            <dd id="overdue">0</dd>
+          </div>
+        </dl>
+      </section>
+
+      <nav class="filters" aria-label="Filter by status">
+        <ul id="filter-list" class="filter-list" role="list"></ul>
       </nav>
-      <h2 id="welcome">Welcome back</h2>
-      <div class="notice" role="alert"></div>
-      <label for="address">Email</label>
-      <input id="address" name="email" type="email" required maxlength="254" autocomplete="email" placeholder="you@example.com" aria-describedby="email-error">
-      <span class="error" id="email-error"></span>
-      <label for="password">Password</label>
-      <input id="password" type="password" name="password" required minlength="8" maxlength="128" autocomplete="current-password" placeholder="At least 8 characters" aria-describedby="password-error">
-      <span class="error" id="password-error"></span>
-      <button type="submit" class="primary">Sign in</button>
+
+      <details class="legend">
+        <summary>What each status means</summary>
+        <dl id="legend-list" class="legend-list"></dl>
+      </details>
+
+      <div class="workspace">
+        <section class="drawer" aria-labelledby="drawer-title">
+          <div class="drawer-head">
+            <h2 id="drawer-title" class="section-title" tabindex="-1">All applications</h2>
+            <p id="drawer-count" class="drawer-count"></p>
+          </div>
+          <div id="list-region" class="list-region"></div>
+        </section>
+
+        <aside id="details-panel" class="details-panel" aria-label="Application file">
+          <div id="details-placeholder" class="details-placeholder">
+            <p class="placeholder-title">No file open</p>
+            <p class="placeholder-text">Choose an application from the drawer to read its notes, move it to the next stage and see its history.</p>
+          </div>
+          <article id="details" class="file" aria-labelledby="details-title" hidden></article>
+        </aside>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <p>Demo project. Please do not enter personal or sensitive information.</p>
+  </footer>
+
+  <dialog id="details-dialog" class="dialog dialog-sheet" aria-labelledby="details-title">
+    <div class="dialog-bar">
+      <button type="button" class="button button-ghost button-small" id="details-close">Close file</button>
+    </div>
+    <div id="details-dialog-body" class="dialog-body"></div>
+  </dialog>
+
+  <dialog id="form-dialog" class="dialog" aria-labelledby="form-title" aria-describedby="form-intro">
+    <form id="application-form" class="form application-form" novalidate>
+      <h2 id="form-title" class="dialog-title">New application</h2>
+      <p id="form-intro" class="dialog-intro"></p>
+      <p class="form-error" role="alert" hidden></p>
+      <div class="field">
+        <label for="app-company">Company</label>
+        <input id="app-company" name="company" type="text" maxlength="120" autocomplete="off" placeholder="Bluepeak Labs" aria-describedby="app-company-error" required>
+        <p class="field-error" id="app-company-error" data-error-for="company"></p>
+      </div>
+      <div class="field">
+        <label for="app-position">Position</label>
+        <input id="app-position" name="position" type="text" maxlength="120" autocomplete="off" placeholder="Data Analyst Intern" aria-describedby="app-position-error" required>
+        <p class="field-error" id="app-position-error" data-error-for="position"></p>
+      </div>
+      <div class="field">
+        <label for="app-deadline">Deadline</label>
+        <input id="app-deadline" name="deadline" type="date" aria-describedby="app-deadline-error" required>
+        <p class="field-error" id="app-deadline-error" data-error-for="deadline"></p>
+      </div>
+      <div class="field">
+        <div class="label-row">
+          <label for="app-notes">Notes <span class="optional">optional</span></label>
+          <span id="notes-count" class="char-count">0 / 2000</span>
+        </div>
+        <textarea id="app-notes" name="notes" rows="5" aria-describedby="notes-count app-notes-error" placeholder="Referral contact, portfolio link, questions to ask"></textarea>
+        <p class="field-error" id="app-notes-error" data-error-for="notes"></p>
+      </div>
+      <div class="dialog-actions">
+        <button type="button" class="button button-ghost" id="form-cancel">Cancel</button>
+        <button type="submit" class="button button-primary" id="form-submit">Add application</button>
+      </div>
     </form>
-  </section>
-  <section id="workspace" hidden>
-    <div class="row">
-      <h2>Applications</h2>
-      <div class="actions"><button id="refresh">Refresh</button><button class="primary" id="add">+ Add application</button></div>
+  </dialog>
+
+  <dialog id="delete-dialog" class="dialog dialog-narrow" aria-labelledby="delete-title" aria-describedby="delete-message">
+    <h2 id="delete-title" class="dialog-title">Delete this file?</h2>
+    <p id="delete-message" class="dialog-intro"></p>
+    <p id="delete-error" class="inline-alert" role="alert" hidden></p>
+    <div class="dialog-actions">
+      <button type="button" class="button button-ghost" id="delete-cancel">Keep it</button>
+      <button type="button" class="button button-danger" id="delete-confirm">Delete application</button>
     </div>
-    <div id="summary" aria-label="Application counts"></div>
-    <nav id="filters" aria-label="Filter by status"></nav>
-    <div id="list-error" class="notice" role="alert"></div>
-    <div id="columns">
-      <section id="list" aria-label="Application list"></section>
-      <aside id="side" aria-label="Application details"></aside>
-    </div>
-  </section>
-</main>
-<footer>Demo project. Please do not enter personal or sensitive information.</footer>
-<dialog id="mobile" aria-label="Application details"><div id="mobile-content"></div></dialog>
-<dialog id="editor" aria-labelledby="form-title">
-  <form id="record" novalidate>
-    <h2 id="form-title">Add application</h2>
-    <div class="notice" role="alert"></div>
-    <label for="company">Company</label>
-    <input id="company" name="company" required maxlength="120" aria-describedby="company-error">
-    <span id="company-error" class="error"></span>
-    <label for="position">Position</label>
-    <input id="position" name="position" required maxlength="120" aria-describedby="position-error">
-    <span id="position-error" class="error"></span>
-    <label for="deadline">Deadline</label>
-    <input id="deadline" type="date" name="deadline" required aria-describedby="deadline-error">
-    <span id="deadline-error" class="error"></span>
-    <label for="notes">Notes (optional)</label>
-    <textarea id="notes" name="notes" rows="4" maxlength="2000" aria-describedby="notes-error"></textarea>
-    <span id="notes-error" class="error"></span>
-    <div class="actions"><button type="button" data-close>Cancel</button><button type="submit" class="primary">Save application</button></div>
-  </form>
-</dialog>
-<dialog id="confirm" aria-labelledby="question">
-  <form id="removal">
-    <h2 id="question"></h2>
-    <p>Its status history will be deleted too.</p>
-    <div class="notice" role="alert"></div>
-    <div class="actions"><button type="button" data-close autofocus>Cancel</button><button type="submit" class="danger">Delete application</button></div>
-  </form>
-</dialog>
-<div id="toast" role="status"></div>
+  </dialog>
+
+  <div id="toast-region" class="toast-region" role="status" aria-live="polite"></div>
 </body>
 </html>

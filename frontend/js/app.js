@@ -1,251 +1,998 @@
-import {request, token, changeSession} from './api.js'
-import {descriptions, statuses} from './status.js'
-import {byId, el, group, action, cards, summary, detail, notice, toast} from './render.js'
-import {submit, clear} from './forms.js'
+import { NOT_FOUND_MESSAGE, SESSION_ENDED_MESSAGE, api, onSessionExpired } from "./api.js";
+import { emailFromToken, hasSession, signIn, signOut, validateCredentials } from "./auth.js";
+import { daysUntil, formatToday, parseIsoDate } from "./dates.js";
+import {
+  adviceView,
+  detailsSkeleton,
+  detailsView,
+  el,
+  emptyFilter,
+  emptyFolder,
+  folderCard,
+  ledgerBar,
+  ledgerFigures,
+  skeletonList,
+} from "./render.js";
+import { STATUSES, STATUS_DESCRIPTIONS, statusSlug } from "./status.js";
 
-const list = byId('list')
-const side = byId('side')
-const mobile = byId('mobile')
-const content = byId('mobile-content')
-const wide = matchMedia('(min-width: 960px)')
-const credentials = byId('credentials')
-const record = byId('record')
-const endpoint = '/applications'
-let selected, filter = '', registering = false
-let listVersion = 0, detailVersion = 0
-const busy = (node,value) => node.setAttribute('aria-busy',String(value))
-const cardFor = id => [...list.querySelectorAll('button[data-id]')].find(x=>x.dataset.id === String(id))
-byId('today').textContent = new Date().toLocaleDateString('en-GB',{dateStyle:'long'})
+const byId = (id) => document.getElementById(id);
 
-function authMode(create) {
-  registering = create
-  clear(credentials)
-  byId('password').value = ''
-  byId('password').autocomplete = create ? 'new-password' : 'current-password'
-  byId('welcome').textContent = create ? 'Create account' : 'Welcome back'
-  byId('signin').setAttribute('aria-pressed',String(!create))
-  byId('signup').setAttribute('aria-pressed',String(create))
-  credentials.querySelector('[type=submit]').textContent = create ? 'Create account' : 'Sign in'
+const els = {
+  today: byId("today"),
+  sessionBar: byId("session-bar"),
+  sessionEmail: byId("session-email"),
+  logoutButton: byId("logout-button"),
+  authView: byId("auth-view"),
+  authNotice: byId("auth-notice"),
+  tabs: [byId("tab-signin"), byId("tab-register")],
+  panels: { signin: byId("panel-signin"), register: byId("panel-register") },
+  signinForm: byId("signin-form"),
+  registerForm: byId("register-form"),
+  appView: byId("app-view"),
+  banner: byId("banner"),
+  bannerMessage: byId("banner-message"),
+  bannerRetry: byId("banner-retry"),
+  ledgerTitle: byId("ledger-title"),
+  ledgerTotal: byId("ledger-total"),
+  ledgerFigures: byId("ledger-figures"),
+  ledgerBar: byId("ledger-bar"),
+  dueSoon: byId("due-soon"),
+  overdue: byId("overdue"),
+  overdueFigure: byId("overdue-figure"),
+  newApplication: byId("new-application"),
+  filterList: byId("filter-list"),
+  legendList: byId("legend-list"),
+  drawerTitle: byId("drawer-title"),
+  drawerCount: byId("drawer-count"),
+  listRegion: byId("list-region"),
+  detailsPanel: byId("details-panel"),
+  detailsPlaceholder: byId("details-placeholder"),
+  details: byId("details"),
+  detailsDialog: byId("details-dialog"),
+  detailsDialogBody: byId("details-dialog-body"),
+  detailsClose: byId("details-close"),
+  formDialog: byId("form-dialog"),
+  formTitle: byId("form-title"),
+  formIntro: byId("form-intro"),
+  applicationForm: byId("application-form"),
+  formSubmit: byId("form-submit"),
+  formCancel: byId("form-cancel"),
+  notesCount: byId("notes-count"),
+  deleteDialog: byId("delete-dialog"),
+  deleteMessage: byId("delete-message"),
+  deleteError: byId("delete-error"),
+  deleteConfirm: byId("delete-confirm"),
+  deleteCancel: byId("delete-cancel"),
+  toastRegion: byId("toast-region"),
+};
+
+const wideScreen = window.matchMedia("(min-width: 960px)");
+const dialogReturns = new WeakMap();
+const TOAST_MS = 4000;
+
+let sessionGeneration = 0;
+let state = emptyState();
+let bannerRetry = null;
+
+function emptyState() {
+  return {
+    email: null,
+    filter: "All",
+    all: [],
+    visible: [],
+    loaded: false,
+    listTicket: 0,
+    detailsTicket: 0,
+    selectedId: null,
+    selected: null,
+    history: [],
+    detailsTrigger: null,
+    formMode: "create",
+    busy: false,
+  };
 }
-byId('signin').onclick = () => authMode(false)
-byId('signup').onclick = () => authMode(true)
-function resetSession(expired = false) {
-  changeSession(null)
-  editing = null
-  listVersion++
-  closeDetails(false)
-  for (const dialog of document.querySelectorAll('dialog')) dialog.close()
-  for (const form of document.forms) {
-    form.reset()
-    clear(form)
-  }
-  for (const id of ['list','list-error','summary','email','question','toast']) byId(id).replaceChildren()
-  filter = ''
-  byId('workspace').hidden = byId('identity').hidden = true
-  byId('auth').hidden = false
-  authMode(false)
-  if (expired) credentials.querySelector('.notice').textContent = 'Your session has ended. Please sign in again.'
-  byId('address').focus()
+
+function asArray(value) {
+  return Array.isArray(value) ? value : [];
 }
-window.addEventListener('expired',()=>resetSession(true))
-byId('logout').onclick = () => resetSession()
-function enter(email) {
-  byId('auth').hidden = true
-  byId('identity').hidden = byId('workspace').hidden = false
-  byId('email').textContent = email
-  refresh()
+
+function isStale(generation) {
+  return generation !== sessionGeneration;
 }
-function sessionEmail() {
+
+function sortApplications(list) {
+  return [...list].sort((first, second) => {
+    const firstDate = parseIsoDate(first.deadline) ?? Number.MAX_SAFE_INTEGER;
+    const secondDate = parseIsoDate(second.deadline) ?? Number.MAX_SAFE_INTEGER;
+    if (firstDate !== secondDate) {
+      return firstDate - secondDate;
+    }
+    return String(first.company).localeCompare(String(second.company), "en", { sensitivity: "base" });
+  });
+}
+
+function toast(message, tone = "success") {
+  const item = el("p", { className: `toast toast-${tone}`, text: message });
+  els.toastRegion.append(item);
+  window.setTimeout(() => {
+    item.classList.add("toast-leaving");
+    window.setTimeout(() => item.remove(), 240);
+  }, TOAST_MS);
+}
+
+function showBanner(message, retry) {
+  els.bannerMessage.textContent = message;
+  bannerRetry = retry || null;
+  els.bannerRetry.hidden = !retry;
+  els.banner.hidden = false;
+}
+
+function hideBanner() {
+  els.banner.hidden = true;
+  els.bannerMessage.textContent = "";
+  bannerRetry = null;
+}
+
+async function withBusy(button, busyLabel, task) {
+  const label = button.textContent;
+  button.disabled = true;
+  button.textContent = busyLabel;
+  button.closest("form")?.setAttribute("aria-busy", "true");
   try {
-    const payload = token().split('.')[1].replace(/-/g,'+').replace(/_/g,'/')
-    const claims = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(payload),c=>c.charCodeAt(0))))
-    return [claims.email,claims.sub].find(value=>typeof value === 'string' && value.includes('@')) || 'Signed in'
-  } catch {
-    return 'Signed in'
-  }
-}
-submit(credentials,'Please wait…',async data=>{
-  const created = registering
-  if (created) {
-    await request('POST','/auth/register',data)
-    authMode(false)
-  }
-  const result = await request('POST','/auth/login',data)
-  changeSession(result.access_token)
-  credentials.reset()
-  enter(data.email.toLowerCase())
-  if (created) toast('Account created.')
-})
-
-function choose(status) {
-  filter = status
-  closeDetails(false)
-  refresh()
-}
-for (const status of ['',...statuses]) {
-  const button = action(status || 'All',()=>choose(status))
-  button.title = descriptions[status] || 'All applications'
-  button.dataset.status = status
-  byId('filters').append(button)
-}
-async function refresh() {
-  const version = ++listVersion
-  for (const button of byId('filters').children) button.setAttribute('aria-pressed',String(filter === button.dataset.status))
-  const alert = byId('list-error')
-  alert.replaceChildren()
-  list.textContent = 'Loading applications…'
-  busy(list,true)
-  busy(byId('summary'),true)
-  try {
-    const [all, subset] = await Promise.all([request('GET',endpoint),
-      filter ? request('GET',endpoint + '?status=' + encodeURIComponent(filter)) : null])
-    if (version !== listVersion) return
-    summary(all)
-    cards(subset || all, filter, openDetails, ()=>choose(''), ()=>edit())
-    if (selected) cardFor(selected)?.setAttribute('aria-current','true')
-  } catch (error) {
-    if (version !== listVersion) return
-    list.replaceChildren()
-    byId('summary').replaceChildren()
-    notice(alert,error,refresh)
+    return await task();
   } finally {
-    if (version === listVersion) {
-      busy(list,false)
-      busy(byId('summary'),false)
+    button.disabled = false;
+    button.textContent = label;
+    button.closest("form")?.removeAttribute("aria-busy");
+  }
+}
+
+function fieldFor(form, name) {
+  const field = form.elements.namedItem(name);
+  return field instanceof HTMLElement ? field : null;
+}
+
+function clearFormErrors(form) {
+  for (const node of form.querySelectorAll("[data-error-for]")) {
+    node.textContent = "";
+  }
+  for (const field of form.querySelectorAll("[aria-invalid]")) {
+    field.removeAttribute("aria-invalid");
+  }
+  const formError = form.querySelector(".form-error");
+  if (formError) {
+    formError.textContent = "";
+    formError.hidden = true;
+  }
+}
+
+function showFormError(form, message) {
+  const formError = form.querySelector(".form-error");
+  if (formError) {
+    formError.textContent = message;
+    formError.hidden = false;
+  }
+}
+
+function showFieldErrors(form, errors) {
+  const leftovers = [];
+  let firstInvalid = null;
+  for (const [name, message] of Object.entries(errors)) {
+    const field = fieldFor(form, name);
+    const slot = form.querySelector(`[data-error-for="${name}"]`);
+    if (field && slot) {
+      slot.textContent = message;
+      field.setAttribute("aria-invalid", "true");
+      firstInvalid = firstInvalid || field;
+    } else {
+      leftovers.push(message);
+    }
+  }
+  if (leftovers.length) {
+    showFormError(form, leftovers.join(" "));
+  }
+  firstInvalid?.focus();
+}
+
+function openDialog(dialog, trigger, cardId) {
+  dialogReturns.set(dialog, { trigger: trigger || document.activeElement, cardId: cardId || null });
+  if (!dialog.open) {
+    dialog.showModal();
+  }
+}
+
+function restoreFocus(dialog) {
+  const target = dialogReturns.get(dialog);
+  dialogReturns.delete(dialog);
+  if (!target || els.appView.hidden) {
+    return;
+  }
+  if (target.trigger instanceof HTMLElement && target.trigger.isConnected && !target.trigger.closest("[hidden]")) {
+    target.trigger.focus();
+    return;
+  }
+  const card = target.cardId ? findCard(target.cardId) : null;
+  const detailsTitle = state.selectedId ? byId("details-title") : null;
+  (card || detailsTitle || els.drawerTitle).focus();
+}
+
+function closeAllDialogs() {
+  for (const dialog of [els.detailsDialog, els.formDialog, els.deleteDialog]) {
+    dialogReturns.delete(dialog);
+    if (dialog.open) {
+      dialog.close();
     }
   }
 }
-byId('refresh').onclick = () => choose(filter)
-function closeDetails(focus = true) {
-  document.body.append(byId('toast'))
-  const trigger = cardFor(selected)
-  selected = null
-  detailVersion++
-  trigger?.removeAttribute('aria-current')
-  mobile.close()
-  content.replaceChildren()
-  side.replaceChildren(group('empty',el('h3','Application details'),el('p','Select a folder to view its notes and status history.')))
-  if (focus) (trigger || byId('add')).focus()
+
+function findCard(id) {
+  return els.listRegion.querySelector(`.folder[data-id="${CSS.escape(String(id))}"]`);
 }
-mobile.oncancel = e=>{e.preventDefault();closeDetails()}
-wide.onchange = () => {
-  if (!selected) return
-  document.body.append(byId('toast'))
-  if (wide.matches) {
-    mobile.close()
-    side.replaceChildren(...content.childNodes)
+
+function selectTab(name, moveFocus) {
+  for (const tab of els.tabs) {
+    const active = tab.dataset.tab === name;
+    tab.setAttribute("aria-selected", String(active));
+    tab.tabIndex = active ? 0 : -1;
+    els.panels[tab.dataset.tab].hidden = !active;
+    if (active && moveFocus) {
+      tab.focus();
+    }
+  }
+}
+
+function handleTabKeys(event) {
+  const index = els.tabs.indexOf(event.currentTarget);
+  const moves = { ArrowRight: 1, ArrowLeft: -1, Home: -index, End: els.tabs.length - 1 - index };
+  if (!(event.key in moves)) {
+    return;
+  }
+  event.preventDefault();
+  const next = els.tabs[(index + moves[event.key] + els.tabs.length) % els.tabs.length];
+  selectTab(next.dataset.tab, true);
+}
+
+function setAuthNotice(message) {
+  els.authNotice.textContent = message || "";
+  els.authNotice.hidden = !message;
+}
+
+function showAuth(notice) {
+  els.appView.hidden = true;
+  els.sessionBar.hidden = true;
+  els.authView.hidden = false;
+  setAuthNotice(notice);
+  selectTab("signin", false);
+  if (notice) {
+    fieldFor(els.signinForm, "email")?.focus();
+  }
+}
+
+function resetEverything() {
+  sessionGeneration += 1;
+  state = emptyState();
+  closeAllDialogs();
+  hideBanner();
+  els.toastRegion.replaceChildren();
+  els.listRegion.replaceChildren();
+  els.ledgerFigures.replaceChildren();
+  els.ledgerBar.replaceChildren();
+  els.ledgerTotal.textContent = "";
+  els.dueSoon.textContent = "0";
+  els.overdue.textContent = "0";
+  els.sessionEmail.textContent = "";
+  els.details.replaceChildren();
+  els.details.hidden = true;
+  els.detailsPlaceholder.hidden = false;
+  for (const form of [els.signinForm, els.registerForm, els.applicationForm]) {
+    form.reset();
+    clearFormErrors(form);
+  }
+  updateNotesCount();
+}
+
+function endSession(message) {
+  signOut();
+  resetEverything();
+  showAuth(message);
+}
+
+function enterApp(email) {
+  hideBanner();
+  state.email = email || emailFromToken();
+  for (const form of [els.signinForm, els.registerForm]) {
+    form.reset();
+    clearFormErrors(form);
+  }
+  setAuthNotice("");
+  els.authView.hidden = true;
+  els.appView.hidden = false;
+  els.sessionBar.hidden = false;
+  els.sessionEmail.textContent = state.email || "Signed in";
+  renderFilters();
+  renderLedger();
+  closeDetails({ restore: false });
+  loadApplications();
+}
+
+async function handleSignIn(event) {
+  event.preventDefault();
+  const form = els.signinForm;
+  clearFormErrors(form);
+  const email = fieldFor(form, "email").value.trim().toLowerCase();
+  const password = fieldFor(form, "password").value;
+  const errors = validateCredentials(email, password, { checkLength: false });
+  if (Object.keys(errors).length) {
+    showFieldErrors(form, errors);
+    return;
+  }
+  await withBusy(byId("signin-submit"), "Signing in…", async () => {
+    try {
+      await signIn(email, password);
+      enterApp(email);
+    } catch (error) {
+      if (error.status === 401) {
+        showFormError(form, "Email or password is incorrect.");
+        fieldFor(form, "password").select();
+      } else if (error.status === 422) {
+        showFieldErrors(form, error.fieldErrors);
+      } else {
+        showFormError(form, error.message);
+      }
+    }
+  });
+}
+
+async function handleRegister(event) {
+  event.preventDefault();
+  const form = els.registerForm;
+  clearFormErrors(form);
+  const email = fieldFor(form, "email").value.trim().toLowerCase();
+  const password = fieldFor(form, "password").value;
+  const errors = validateCredentials(email, password);
+  if (Object.keys(errors).length) {
+    showFieldErrors(form, errors);
+    return;
+  }
+  await withBusy(byId("register-submit"), "Creating account…", async () => {
+    let registered = false;
+    try {
+      await api.register(email, password);
+      registered = true;
+      await signIn(email, password);
+      enterApp(email);
+      toast("Account created. Your dossier is ready.");
+    } catch (error) {
+      if (registered) {
+        selectTab("signin", false);
+        fieldFor(els.signinForm, "email").value = email;
+        setAuthNotice("Account created. Sign in to open your dossier.");
+        fieldFor(els.signinForm, "password").focus();
+      } else if (error.status === 409) {
+        showFieldErrors(form, { email: "An account with this email already exists. Sign in instead." });
+      } else if (error.status === 422) {
+        showFieldErrors(form, error.fieldErrors);
+      } else {
+        showFormError(form, error.message);
+      }
+    }
+  });
+}
+
+function handleLogout() {
+  signOut();
+  resetEverything();
+  showAuth("You are signed out. Sign in to open your dossier again.");
+}
+
+function statusCounts(list) {
+  const counts = Object.fromEntries(STATUSES.map((status) => [status, 0]));
+  for (const application of list) {
+    if (application.status in counts) {
+      counts[application.status] += 1;
+    }
+  }
+  return counts;
+}
+
+function renderLedger() {
+  const counts = statusCounts(state.all);
+  const total = state.all.length;
+  const dueSoon = state.all.filter((application) => {
+    if (application.status !== "Planned" && application.status !== "Applied") {
+      return false;
+    }
+    const days = daysUntil(application.deadline);
+    return days !== null && days >= 0 && days <= 14;
+  }).length;
+  const overdue = state.all.filter((application) => {
+    const days = daysUntil(application.deadline);
+    return application.status === "Planned" && days !== null && days < 0;
+  }).length;
+
+  els.ledgerFigures.replaceChildren(...ledgerFigures(counts));
+  els.ledgerBar.replaceChildren(...ledgerBar(counts, total));
+  els.ledgerTotal.textContent = state.loaded ? `${total} ${total === 1 ? "file" : "files"} on record` : "Counting files…";
+  els.dueSoon.textContent = String(dueSoon);
+  els.overdue.textContent = String(overdue);
+  els.overdueFigure.classList.toggle("is-alarm", overdue > 0);
+
+  for (const button of els.filterList.querySelectorAll("button[data-filter]")) {
+    const count = button.querySelector(".filter-count");
+    const value = button.dataset.filter === "All" ? total : counts[button.dataset.filter];
+    count.textContent = state.loaded ? String(value) : "";
+  }
+}
+
+function renderFilters() {
+  const options = ["All", ...STATUSES];
+  els.filterList.replaceChildren(
+    ...options.map((option) =>
+      el("li", {}, [
+        el(
+          "button",
+          {
+            type: "button",
+            className: `filter filter-${option === "All" ? "all" : statusSlug(option)}`,
+            dataset: { filter: option },
+            "aria-pressed": String(option === state.filter),
+          },
+          [el("span", { text: option }), el("span", { className: "filter-count", "aria-hidden": "true" })],
+        ),
+      ]),
+    ),
+  );
+}
+
+function setFilter(value) {
+  state.filter = value;
+  for (const button of els.filterList.querySelectorAll("button[data-filter]")) {
+    button.setAttribute("aria-pressed", String(button.dataset.filter === value));
+  }
+  loadApplications({ skeleton: true });
+}
+
+function renderList() {
+  const filterName = state.filter === "All" ? "All applications" : `${state.filter} applications`;
+  els.drawerTitle.textContent = filterName;
+  const count = state.visible.length;
+  els.drawerCount.textContent = `${count} ${count === 1 ? "file" : "files"}`;
+
+  if (!count) {
+    els.listRegion.replaceChildren(
+      state.filter === "All"
+        ? emptyFolder({ onCreate: (event) => openForm("create", event.currentTarget) })
+        : emptyFilter(state.filter, { onShowAll: () => setFilter("All") }),
+    );
+    return;
+  }
+  const list = el(
+    "ul",
+    { className: "folder-list", role: "list" },
+    state.visible.map((application) => folderCard(application, state.selectedId)),
+  );
+  els.listRegion.replaceChildren(list);
+}
+
+async function loadApplications({ skeleton = false } = {}) {
+  const generation = sessionGeneration;
+  const ticket = ++state.listTicket;
+  const filter = state.filter;
+  hideBanner();
+  els.listRegion.setAttribute("aria-busy", "true");
+  if (skeleton || !state.loaded) {
+    els.listRegion.replaceChildren(skeletonList());
+    els.drawerCount.textContent = "";
   } else {
-    content.replaceChildren(...side.childNodes)
-    mobile.showModal()
+    els.listRegion.classList.add("is-refreshing");
   }
-}
-function panel() {
-  return wide.matches ? side : content
-}
-async function openDetails(id, message = '') {
-  document.body.append(byId('toast'))
-  const version = ++detailVersion
-  cardFor(selected)?.removeAttribute('aria-current')
-  selected = id
-  cardFor(id)?.setAttribute('aria-current','true')
-  const loading = el('p','Loading details and history…')
-  busy(loading,true)
-  panel().replaceChildren(loading,action('Close',()=>closeDetails()))
-  if (!wide.matches && !mobile.open) mobile.showModal()
-  const path = endpoint + '/' + id
   try {
-    const [item,history] = await Promise.all([request('GET',path),request('GET',path+'/history')])
-    if (version !== detailVersion) return
-    panel().replaceChildren(detail(item,history,{
-      close:()=>closeDetails(),edit,remove,
-      transition:(status,button)=>transition(id,status,button),
-      suggest:(node,button)=>suggest(id,node,button)
-    }))
-    byId('detail-error').textContent = message
-    if (mobile.open) mobile.scrollTop = 0
-    else side.scrollTop = 0
-    if (!byId('editor').open && !byId('confirm').open) panel().querySelector('button').focus({preventScroll:true})
+    const [all, visible] =
+      filter === "All"
+        ? await api.listApplications().then((list) => [list, list])
+        : await Promise.all([api.listApplications(), api.listApplications(filter)]);
+    if (isStale(generation) || ticket !== state.listTicket) {
+      return;
+    }
+    state.all = asArray(all);
+    state.visible = sortApplications(asArray(visible));
+    state.loaded = true;
+    renderLedger();
+    renderList();
   } catch (error) {
-    if (version !== detailVersion) return
-    const alert = el('div','','notice')
-    alert.role = 'alert'
-    panel().replaceChildren(alert,action('Close',()=>closeDetails()))
-    notice(alert,error,()=>openDetails(id))
-  }
-}
-async function suggest(id,node,button) {
-  button.disabled = true
-  busy(node,true)
-  node.textContent = 'Preparing advice…'
-  try {
-    const result = await request('POST',endpoint+'/'+id+'/next-move')
-    node.replaceChildren(el('span',result.source === 'claude' ? 'Claude' : 'Rule-based','badge'),el('p',result.advice))
-  } catch (error) {
-    const alert = el('div','','notice')
-    alert.role = 'alert'
-    node.replaceChildren(alert)
-    notice(alert,error,()=>suggest(id,node,button))
+    if (isStale(generation) || ticket !== state.listTicket || error.sessionEnded) {
+      return;
+    }
+    els.drawerCount.textContent = "";
+    els.listRegion.replaceChildren(
+      el("p", { className: "list-error", text: "The list could not be loaded. Nothing on file was changed." }),
+    );
+    showBanner(error.message, () => loadApplications({ skeleton: true }));
   } finally {
-    busy(node,false)
-    button.disabled = false
+    if (!isStale(generation) && ticket === state.listTicket) {
+      els.listRegion.removeAttribute("aria-busy");
+      els.listRegion.classList.remove("is-refreshing");
+    }
   }
 }
-async function transition(id,status,button) {
-  const version = detailVersion
-  const controls = button.closest('article').querySelectorAll('.actions button')
-  const label = button.textContent
-  button.textContent = 'Saving…'
-  busy(button.parentNode,true)
-  controls.forEach(b=>b.disabled=true)
+
+function markSelectedCard() {
+  for (const card of els.listRegion.querySelectorAll(".folder[data-id]")) {
+    if (card.dataset.id === state.selectedId) {
+      card.setAttribute("aria-current", "true");
+    } else {
+      card.removeAttribute("aria-current");
+    }
+  }
+}
+
+function placeDetails() {
+  const host = wideScreen.matches ? els.detailsPanel : els.detailsDialogBody;
+  if (els.details.parentElement !== host) {
+    host.append(els.details);
+  }
+}
+
+function revealDetails() {
+  placeDetails();
+  els.detailsPlaceholder.hidden = true;
+  els.details.hidden = false;
+  if (!wideScreen.matches && !els.detailsDialog.open) {
+    openDialog(els.detailsDialog, state.detailsTrigger, state.selectedId);
+  }
+}
+
+function closeDetails({ restore = true } = {}) {
+  state.detailsTicket += 1;
+  const closedId = state.selectedId;
+  state.selectedId = null;
+  state.selected = null;
+  state.history = [];
+  els.details.replaceChildren();
+  els.details.hidden = true;
+  els.detailsPlaceholder.hidden = false;
+  markSelectedCard();
+  if (els.detailsDialog.open) {
+    if (!restore) {
+      dialogReturns.delete(els.detailsDialog);
+    }
+    els.detailsDialog.close();
+  } else if (restore && closedId) {
+    (findCard(closedId) || els.drawerTitle).focus();
+  }
+}
+
+function focusDetailsHeading() {
+  if (wideScreen.matches) {
+    byId("details-title")?.focus();
+  }
+}
+
+const detailHandlers = {
+  onStatus: (status, button) => changeStatus(status, button),
+  onNextMove: (button, output) => suggestNextMove(button, output),
+  onEdit: (button) => openForm("edit", button),
+  onDelete: (button) => openDeleteDialog(button),
+};
+
+function renderDetails(options = {}) {
+  els.details.replaceChildren(...detailsView(state.selected, state.history, detailHandlers, options));
+  if (options.previousStatus && options.previousStatus !== state.selected.status) {
+    els.details.querySelector(".stamp-large")?.classList.add("stamp-pressed");
+  }
+}
+
+function handleMissing() {
+  closeDetails({ restore: false });
+  toast(NOT_FOUND_MESSAGE, "error");
+  loadApplications();
+  els.drawerTitle.focus();
+}
+
+async function openDetails(id, trigger, options = {}) {
+  const generation = sessionGeneration;
+  const ticket = ++state.detailsTicket;
+  state.selectedId = String(id);
+  if (trigger) {
+    state.detailsTrigger = trigger;
+  }
+  markSelectedCard();
+  revealDetails();
+  if (!options.quiet) {
+    els.details.replaceChildren(...detailsSkeleton());
+  }
+  els.details.setAttribute("aria-busy", "true");
   try {
-    await request('PATCH',endpoint+'/'+id+'/status',{status})
-    refresh()
-    if (version === detailVersion) openDetails(id)
-    toast('Status updated.')
+    const [application, history] = await Promise.all([api.getApplication(id), api.getHistory(id)]);
+    if (isStale(generation) || ticket !== state.detailsTicket) {
+      return;
+    }
+    state.selected = application;
+    state.history = asArray(history);
+    renderDetails({ statusMessage: options.statusMessage });
+    if (trigger) {
+      focusDetailsHeading();
+    }
   } catch (error) {
-    if (version !== detailVersion) return
-    if (error.status === 409) {
-      refresh()
-      openDetails(id,error.message)
-    } else notice(byId('detail-error'),error,()=>transition(id,status,button))
+    if (isStale(generation) || ticket !== state.detailsTicket || error.sessionEnded) {
+      return;
+    }
+    if (error.status === 404) {
+      handleMissing();
+      return;
+    }
+    els.details.replaceChildren(
+      el("div", { className: "inline-alert inline-alert-block", role: "alert" }, [
+        el("p", { text: error.message }),
+        el("button", {
+          type: "button",
+          className: "button button-ghost",
+          text: "Try again",
+          onclick: () => openDetails(id, null),
+        }),
+      ]),
+    );
   } finally {
-    controls.forEach(b=>b.disabled=false)
-    busy(button.parentNode,false)
-    button.textContent = label
+    if (ticket === state.detailsTicket) {
+      els.details.removeAttribute("aria-busy");
+    }
   }
 }
-let editing = null
-function edit(item) {
-  editing = item?.id
-  clear(record)
-  record.reset()
-  byId('form-title').textContent = item ? 'Edit application' : 'Add application'
-  if (item) for (const name of ['company','position','deadline','notes']) record.elements[name].value = item[name]
-  byId('editor').showModal()
+
+function setActionButtonsDisabled(disabled) {
+  for (const button of els.details.querySelectorAll("[data-transition]")) {
+    button.disabled = disabled;
+  }
 }
-byId('add').onclick = ()=>edit()
-submit(record,'Saving…',async data=>{
-  const item = editing ? await request('PATCH',endpoint+'/'+editing,data) : await request('POST',endpoint,data)
-  byId('editor').close()
-  if (!editing) filter = ''
-  refresh()
-  openDetails(item.id)
-  toast(editing ? 'Changes saved.' : 'Application added.')
-})
-function remove(item) {
-  clear(byId('removal'))
-  byId('question').textContent = 'Delete the application to ' + item.company + '?'
-  byId('confirm').showModal()
+
+async function changeStatus(nextStatus, button) {
+  const application = state.selected;
+  if (!application || state.busy) {
+    return;
+  }
+  const generation = sessionGeneration;
+  const previousStatus = application.status;
+  state.busy = true;
+  setActionButtonsDisabled(true);
+  const label = button?.textContent;
+  if (button) {
+    button.textContent = "Saving…";
+  }
+  try {
+    const updated = await api.changeStatus(application.id, nextStatus);
+    const history = await api.getHistory(application.id).catch(() => state.history);
+    if (isStale(generation) || String(updated.id) !== state.selectedId) {
+      return;
+    }
+    state.selected = updated;
+    state.history = asArray(history);
+    renderDetails({ previousStatus });
+    byId("details-title")?.focus();
+    toast(`Status changed: ${previousStatus} → ${updated.status}.`);
+    loadApplications();
+  } catch (error) {
+    if (isStale(generation) || error.sessionEnded) {
+      return;
+    }
+    if (error.status === 404) {
+      handleMissing();
+    } else if (error.status === 409 || error.status === 422) {
+      await openDetails(application.id, null, { quiet: true, statusMessage: error.message });
+      byId("status-feedback")?.focus();
+      loadApplications();
+    } else {
+      if (button) {
+        button.textContent = label;
+      }
+      setActionButtonsDisabled(false);
+      showBanner(error.message, error.isRetryable ? () => changeStatus(nextStatus, null) : null);
+    }
+  } finally {
+    state.busy = false;
+  }
 }
-submit(byId('removal'),'Deleting…',async ()=>{
-  await request('DELETE',endpoint+'/'+selected)
-  byId('confirm').close()
-  closeDetails(false)
-  byId('add').focus()
-  refresh()
-  toast('Application deleted.')
-})
-for (const button of document.querySelectorAll('[data-close]')) button.onclick = ()=>button.closest('dialog').close()
-closeDetails(false)
-if (token()) enter(sessionEmail())
-else resetSession()
+
+async function suggestNextMove(button, output) {
+  const application = state.selected;
+  if (!application) {
+    return;
+  }
+  const generation = sessionGeneration;
+  const ticket = state.detailsTicket;
+  button.disabled = true;
+  output.setAttribute("aria-busy", "true");
+  output.replaceChildren(el("p", { className: "loading-line", text: "Reading the file and drafting one suggestion…" }));
+  try {
+    const result = await api.suggestNextMove(application.id);
+    if (isStale(generation) || ticket !== state.detailsTicket) {
+      return;
+    }
+    output.replaceChildren(...adviceView(result));
+    button.textContent = "Suggest again";
+  } catch (error) {
+    if (isStale(generation) || ticket !== state.detailsTicket || error.sessionEnded) {
+      return;
+    }
+    if (error.status === 404) {
+      handleMissing();
+      return;
+    }
+    output.replaceChildren(
+      el("div", { className: "inline-alert inline-alert-block", role: "alert" }, [
+        el("p", { text: `No suggestion this time. ${error.message}` }),
+        el("button", {
+          type: "button",
+          className: "button button-ghost",
+          text: "Try again",
+          onclick: () => suggestNextMove(button, output),
+        }),
+      ]),
+    );
+  } finally {
+    if (button.isConnected) {
+      button.disabled = false;
+    }
+    output.removeAttribute("aria-busy");
+  }
+}
+
+function updateNotesCount() {
+  const notes = fieldFor(els.applicationForm, "notes");
+  const length = notes.value.length;
+  els.notesCount.textContent = `${length} / 2000`;
+  els.notesCount.classList.toggle("is-over", length > 2000);
+}
+
+function openForm(mode, trigger) {
+  const form = els.applicationForm;
+  form.reset();
+  clearFormErrors(form);
+  state.formMode = mode;
+  const editing = mode === "edit" && state.selected;
+  els.formTitle.textContent = editing ? "Edit application" : "New application";
+  els.formIntro.textContent = editing
+    ? "Update the facts on this file. Status changes happen from the file itself."
+    : "Every new file starts as Planned. You can move it forward once you apply.";
+  els.formSubmit.textContent = editing ? "Save changes" : "Add application";
+  if (editing) {
+    fieldFor(form, "company").value = state.selected.company;
+    fieldFor(form, "position").value = state.selected.position;
+    fieldFor(form, "deadline").value = state.selected.deadline;
+    fieldFor(form, "notes").value = state.selected.notes || "";
+  }
+  updateNotesCount();
+  openDialog(els.formDialog, trigger);
+  fieldFor(form, "company").focus();
+}
+
+function readApplicationForm() {
+  const form = els.applicationForm;
+  const values = {
+    company: fieldFor(form, "company").value.trim(),
+    position: fieldFor(form, "position").value.trim(),
+    deadline: fieldFor(form, "deadline").value,
+    notes: fieldFor(form, "notes").value.trim(),
+  };
+  const errors = {};
+  if (!values.company) {
+    errors.company = "Enter the company name.";
+  } else if (values.company.length > 120) {
+    errors.company = "Keep the company name to 120 characters or fewer.";
+  }
+  if (!values.position) {
+    errors.position = "Enter the position you are applying for.";
+  } else if (values.position.length > 120) {
+    errors.position = "Keep the position to 120 characters or fewer.";
+  }
+  if (!values.deadline) {
+    errors.deadline = "Choose the application deadline.";
+  } else if (parseIsoDate(values.deadline) === null) {
+    errors.deadline = "Enter a real date.";
+  }
+  if (values.notes.length > 2000) {
+    errors.notes = "Notes can be up to 2000 characters.";
+  }
+  return { values, errors };
+}
+
+async function handleApplicationSubmit(event) {
+  event.preventDefault();
+  const form = els.applicationForm;
+  clearFormErrors(form);
+  const { values, errors } = readApplicationForm();
+  if (Object.keys(errors).length) {
+    showFieldErrors(form, errors);
+    return;
+  }
+  const generation = sessionGeneration;
+  const editing = state.formMode === "edit" && state.selected;
+  const editingId = editing ? state.selected.id : null;
+  await withBusy(els.formSubmit, "Saving…", async () => {
+    try {
+      if (editing) {
+        const updated = await api.updateApplication(editingId, values);
+        if (isStale(generation)) {
+          return;
+        }
+        els.formDialog.close();
+        toast("Changes saved.");
+        if (String(updated.id) === state.selectedId) {
+          state.selected = updated;
+          renderDetails();
+        }
+        loadApplications();
+      } else {
+        const created = await api.createApplication(values);
+        if (isStale(generation)) {
+          return;
+        }
+        dialogReturns.delete(els.formDialog);
+        els.formDialog.close();
+        toast("Application added.");
+        if (state.filter !== "All" && state.filter !== created.status) {
+          state.filter = "All";
+          renderFilters();
+        }
+        await loadApplications();
+        if (isStale(generation)) {
+          return;
+        }
+        state.detailsTrigger = findCard(created.id) || els.newApplication;
+        openDetails(created.id, state.detailsTrigger);
+      }
+    } catch (error) {
+      if (isStale(generation) || error.sessionEnded) {
+        return;
+      }
+      if (error.status === 422) {
+        showFieldErrors(form, error.fieldErrors);
+        if (!Object.keys(error.fieldErrors).length) {
+          showFormError(form, error.message);
+        }
+      } else if (error.status === 404) {
+        els.formDialog.close();
+        handleMissing();
+      } else {
+        showFormError(form, error.message);
+      }
+    }
+  });
+}
+
+function openDeleteDialog(trigger) {
+  if (!state.selected) {
+    return;
+  }
+  els.deleteMessage.textContent = `Delete the application to ${state.selected.company}? Its status history will be deleted too.`;
+  els.deleteError.textContent = "";
+  els.deleteError.hidden = true;
+  openDialog(els.deleteDialog, trigger);
+  els.deleteCancel.focus();
+}
+
+async function confirmDelete() {
+  const application = state.selected;
+  if (!application) {
+    els.deleteDialog.close();
+    return;
+  }
+  const generation = sessionGeneration;
+  await withBusy(els.deleteConfirm, "Deleting…", async () => {
+    try {
+      await api.deleteApplication(application.id);
+      if (isStale(generation)) {
+        return;
+      }
+      dialogReturns.delete(els.deleteDialog);
+      els.deleteDialog.close();
+      closeDetails({ restore: false });
+      toast("Application deleted.");
+      await loadApplications();
+      els.drawerTitle.focus();
+    } catch (error) {
+      if (isStale(generation) || error.sessionEnded) {
+        return;
+      }
+      if (error.status === 404) {
+        dialogReturns.delete(els.deleteDialog);
+        els.deleteDialog.close();
+        handleMissing();
+        return;
+      }
+      els.deleteError.textContent = error.message;
+      els.deleteError.hidden = false;
+    }
+  });
+}
+
+function renderLegend() {
+  els.legendList.replaceChildren(
+    ...STATUSES.map((status) =>
+      el("div", { className: "legend-row" }, [
+        el("dt", {}, [el("span", { className: `stamp stamp-${statusSlug(status)}`, text: status })]),
+        el("dd", { text: STATUS_DESCRIPTIONS[status] }),
+      ]),
+    ),
+  );
+}
+
+function handleViewportChange() {
+  if (!state.selectedId) {
+    placeDetails();
+    return;
+  }
+  if (wideScreen.matches) {
+    dialogReturns.delete(els.detailsDialog);
+    placeDetails();
+    if (els.detailsDialog.open) {
+      els.detailsDialog.close();
+    }
+  } else {
+    closeDetails({ restore: false });
+    placeDetails();
+  }
+}
+
+function wireEvents() {
+  for (const tab of els.tabs) {
+    tab.addEventListener("click", () => selectTab(tab.dataset.tab, false));
+    tab.addEventListener("keydown", handleTabKeys);
+  }
+  els.signinForm.addEventListener("submit", handleSignIn);
+  els.registerForm.addEventListener("submit", handleRegister);
+  els.logoutButton.addEventListener("click", handleLogout);
+  els.bannerRetry.addEventListener("click", () => {
+    const retry = bannerRetry;
+    hideBanner();
+    retry?.();
+  });
+  els.newApplication.addEventListener("click", (event) => openForm("create", event.currentTarget));
+  els.filterList.addEventListener("click", (event) => {
+    const button = event.target.closest("button[data-filter]");
+    if (button && button.dataset.filter !== state.filter) {
+      setFilter(button.dataset.filter);
+    }
+  });
+  els.listRegion.addEventListener("click", (event) => {
+    const card = event.target.closest(".folder[data-id]");
+    if (card) {
+      openDetails(card.dataset.id, card);
+    }
+  });
+  els.detailsClose.addEventListener("click", () => els.detailsDialog.close());
+  els.detailsDialog.addEventListener("close", () => {
+    if (state.selectedId && !wideScreen.matches) {
+      state.detailsTicket += 1;
+      state.selectedId = null;
+      state.selected = null;
+      els.details.replaceChildren();
+      els.details.hidden = true;
+      markSelectedCard();
+    }
+    restoreFocus(els.detailsDialog);
+  });
+  els.formDialog.addEventListener("close", () => restoreFocus(els.formDialog));
+  els.deleteDialog.addEventListener("close", () => restoreFocus(els.deleteDialog));
+  els.formCancel.addEventListener("click", () => els.formDialog.close());
+  els.deleteCancel.addEventListener("click", () => els.deleteDialog.close());
+  els.deleteConfirm.addEventListener("click", confirmDelete);
+  els.applicationForm.addEventListener("submit", handleApplicationSubmit);
+  fieldFor(els.applicationForm, "notes").addEventListener("input", updateNotesCount);
+  wideScreen.addEventListener("change", handleViewportChange);
+}
+
+function start() {
+  els.today.textContent = formatToday();
+  els.today.setAttribute("datetime", new Date().toISOString().slice(0, 10));
+  onSessionExpired(() => endSession(SESSION_ENDED_MESSAGE));
+  renderLegend();
+  wireEvents();
+  placeDetails();
+  if (hasSession()) {
+    enterApp(emailFromToken());
+  } else {
+    showAuth();
+  }
+}
+
+start();

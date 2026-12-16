@@ -1,64 +1,158 @@
-const key = 'iat.token'
-export const token = () => sessionStorage.getItem(key)
-let controller = new AbortController()
+const TOKEN_KEY = "iat.token";
 
-export function changeSession(value) {
-  controller.abort()
-  controller = new AbortController()
-  if (value) sessionStorage.setItem(key, value)
-  else sessionStorage.removeItem(key)
-}
+export const NETWORK_MESSAGE = "Can't reach the server. Check your connection and try again.";
+export const NOT_FOUND_MESSAGE = "This application was not found.";
+export const SESSION_ENDED_MESSAGE = "Your session has ended. Please sign in again.";
+
+const FALLBACK_MESSAGES = {
+  400: "The request could not be processed.",
+  401: SESSION_ENDED_MESSAGE,
+  403: "You do not have access to this.",
+  404: NOT_FOUND_MESSAGE,
+  409: "This change is not allowed.",
+  422: "Some fields need attention.",
+};
+
+let sessionExpiredHandler = () => {};
 
 export class ApiError extends Error {
   constructor(status, message, fieldErrors = {}) {
-    super(message)
-    this.status = status
-    this.fieldErrors = fieldErrors
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.fieldErrors = fieldErrors;
+    this.sessionEnded = false;
+  }
+
+  get isRetryable() {
+    return this.status === 0 || this.status >= 500;
+  }
+}
+
+export function onSessionExpired(handler) {
+  sessionExpiredHandler = handler;
+}
+
+export function getToken() {
+  try {
+    return sessionStorage.getItem(TOKEN_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function setToken(token) {
+  try {
+    sessionStorage.setItem(TOKEN_KEY, token);
+  } catch {
+    throw new ApiError(0, "This browser blocked session storage, so you cannot stay signed in.");
+  }
+}
+
+export function clearToken() {
+  try {
+    sessionStorage.removeItem(TOKEN_KEY);
+  } catch {
+    return;
+  }
+}
+
+function cleanMessage(message) {
+  return String(message || "").replace(/^Value error,\s*/i, "").trim();
+}
+
+function collectFieldErrors(detail) {
+  const fieldErrors = {};
+  if (!Array.isArray(detail)) {
+    return fieldErrors;
+  }
+  for (const item of detail) {
+    const location = Array.isArray(item?.loc) ? item.loc : [];
+    const field = location.length ? String(location[location.length - 1]) : "form";
+    if (!fieldErrors[field]) {
+      fieldErrors[field] = cleanMessage(item?.msg) || "This value is not valid.";
+    }
+  }
+  return fieldErrors;
+}
+
+function messageFor(status, payload, path) {
+  if (status === 404 && path.startsWith("/api/applications")) {
+    return NOT_FOUND_MESSAGE;
+  }
+  if (status >= 500) {
+    return `The server could not finish the request (error ${status}). Try again in a moment.`;
+  }
+  if (typeof payload?.detail === "string" && payload.detail.trim()) {
+    return payload.detail.trim();
+  }
+  return FALLBACK_MESSAGES[status] || `The request failed (error ${status}).`;
+}
+
+async function readJson(response) {
+  const text = await response.text();
+  if (!text) {
+    return null;
+  }
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
   }
 }
 
 export async function request(method, path, body) {
-  const headers = {}
-  const {signal} = controller
-  if (token()) headers.Authorization = 'Bearer ' + token()
-  if (body !== undefined) headers['Content-Type'] = 'application/json'
-  let response, data
+  const headers = { Accept: "application/json" };
+  const token = getToken();
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+  const init = { method, headers };
+  if (body !== undefined) {
+    headers["Content-Type"] = "application/json";
+    init.body = JSON.stringify(body);
+  }
+
+  let response;
   try {
-    response = await fetch('/api' + path, {
-      method, headers, signal, body: JSON.stringify(body), cache: 'no-store'
-    })
-    if (response.status !== 204) data = await response.text()
+    response = await fetch(path, init);
   } catch {
-    signal.throwIfAborted()
-    throw new ApiError(0, "Can't reach the server. Check your connection and try again.")
+    throw new ApiError(0, NETWORK_MESSAGE);
   }
-  signal.throwIfAborted()
-  if (response.status === 204) return null
-  try {
-    data = JSON.parse(data)
-  } catch {
-    if (response.ok) throw new ApiError(502, 'Invalid server response.')
-    data = {}
+
+  if (response.status === 204) {
+    return null;
   }
-  if (response.ok) return data
-  const status = response.status
-  const detail = data?.detail
-  const fields = Object.create(null)
-  if (status === 422 && Array.isArray(detail)) {
-    for (const item of detail) {
-      const name = item.loc.at(-1)
-      fields[name] = [fields[name], item.msg].filter(Boolean).join(' ')
-    }
+
+  const payload = await readJson(response);
+  if (response.ok) {
+    return payload;
   }
-  let message = typeof detail === 'string' ? detail : 'Please check your input.'
-  if (status >= 500) message = 'The server could not complete your request.'
-  if (status === 404) message = 'This application was not found.'
-  if (status === 401) {
-    if (!path.startsWith('/auth/')) {
-      changeSession(null)
-      window.dispatchEvent(new Event('expired'))
-    }
-    message = 'Email or password is incorrect.'
+
+  const error = new ApiError(
+    response.status,
+    messageFor(response.status, payload, path),
+    response.status === 422 ? collectFieldErrors(payload?.detail) : {},
+  );
+
+  if (response.status === 401 && !path.startsWith("/api/auth/")) {
+    error.sessionEnded = true;
+    error.message = SESSION_ENDED_MESSAGE;
+    sessionExpiredHandler();
   }
-  throw new ApiError(status, message, fields)
+  throw error;
 }
+
+export const api = {
+  register: (email, password) => request("POST", "/api/auth/register", { email, password }),
+  login: (email, password) => request("POST", "/api/auth/login", { email, password }),
+  listApplications: (status) =>
+    request("GET", status ? `/api/applications?status=${encodeURIComponent(status)}` : "/api/applications"),
+  getApplication: (id) => request("GET", `/api/applications/${encodeURIComponent(id)}`),
+  createApplication: (fields) => request("POST", "/api/applications", fields),
+  updateApplication: (id, fields) => request("PATCH", `/api/applications/${encodeURIComponent(id)}`, fields),
+  deleteApplication: (id) => request("DELETE", `/api/applications/${encodeURIComponent(id)}`),
+  changeStatus: (id, status) => request("PATCH", `/api/applications/${encodeURIComponent(id)}/status`, { status }),
+  getHistory: (id) => request("GET", `/api/applications/${encodeURIComponent(id)}/history`),
+  suggestNextMove: (id) => request("POST", `/api/applications/${encodeURIComponent(id)}/next-move`),
+};

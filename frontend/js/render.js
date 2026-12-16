@@ -1,100 +1,341 @@
-import {statuses, descriptions, days, relative, date, time, steps} from './status.js'
+import { dueLabel, formatDeadline, formatTimestamp } from "./dates.js";
+import {
+  NEXT_ACTIONS,
+  ROUTE_STOPS,
+  STATUSES,
+  STATUS_DESCRIPTIONS,
+  describeRoute,
+  isFinal,
+  stageIndex,
+  statusSlug,
+} from "./status.js";
 
-export const byId = id => document.getElementById(id)
-export function el(tag, text = '', style = '') {
-  const node = document.createElement(tag)
-  node.className = style
-  node.textContent = text
-  return node
-}
-export function action(label, handler, style = '') {
-  const node = el('button', label, style)
-  node.type = 'button'
-  node.onclick = handler
-  return node
-}
-export function group(style, ...children) {
-  const node = el('div', '', style)
-  node.append(...children)
-  return node
-}
-export function notice(node, error, retry) {
-  node.replaceChildren(error.message)
-  if ((!error.status || error.status >= 500) && retry) node.append(action('Try again', retry))
-}
-let timer
-export function toast(text) {
-  clearTimeout(timer)
-  const box = byId('mobile').open ? byId('mobile') : document.body
-  box.append(byId('toast'))
-  byId('toast').textContent = text
-  timer = setTimeout(() => byId('toast').replaceChildren(), 4000)
-}
-export function summary(items) {
-  const counts = statuses.map(s => [s, items.filter(x => x.status === s).length])
-  counts.push(['Due in the next 14 days', items.filter(x =>
-    ['Planned','Applied'].includes(x.status) && days(x.deadline) >= 0 && days(x.deadline) <= 14).length])
-  counts.push(['Overdue', items.filter(x => x.status === 'Planned' && days(x.deadline) < 0).length])
-  byId('summary').replaceChildren(...counts.map(([name, count]) =>
-    group('metric', el('strong', count), el('span', name))))
-}
-function stamp(status) {
-  const node = el('span', status, 'stamp ' + status)
-  node.title = descriptions[status]
-  return node
-}
-export function cards(items, filter, open, reset, add) {
-  const list = byId('list')
-  list.replaceChildren()
-  if (!items.length) {
-    const image = el('img')
-    image.src = '/static/img/empty-folder.svg'
-    image.alt = ''
-    list.append(filter
-      ? group('empty', el('h3', 'No applications with status ' + filter + '.'), action('Show all', reset))
-      : group('empty', image, el('h3', 'No applications yet'), action('Add your first application', add, 'primary')))
-    return
-  }
-  items.sort((a,b) => a.deadline.localeCompare(b.deadline) || a.company.localeCompare(b.company))
-  for (const item of items) {
-    const card = action('', () => open(item.id), 'file')
-    card.dataset.id = item.id
-    const tab = el('span', Array.from(item.company)[0], 'tab')
-    tab.setAttribute('aria-hidden','true')
-    card.append(tab, stamp(item.status), el('strong', item.company), el('span', item.position),
-      el('time', date(item.deadline)), el('small', relative(item), days(item.deadline) < 0 ? 'late' : ''))
-    list.append(card)
-  }
-}
-export function detail(item, history, handlers) {
-  const panel = el('article')
-  const alert = el('div','','notice')
-  alert.role = 'alert'
-  alert.id = 'detail-error'
-  panel.append(group('row', stamp(item.status), action('Close',handlers.close)),
-    el('h2',item.company),el('p',item.position),alert,
-    group('actions',action('Edit',()=>handlers.edit(item)),action('Delete',()=>handlers.remove(item),'danger')),
-    el('h3','Deadline'),el('time',date(item.deadline)),el('h3','Notes'),
-    el('p',item.notes || 'No notes yet.','notes'),el('h3','Next step'))
-  const next = steps[item.status]
-  if (next) {
-    const buttons = group('actions')
-    for (const [status,label] of Object.entries(next)) {
-      buttons.append(action(label, e=>handlers.transition(status,e.target), buttons.childElementCount ? '' : 'primary'))
+export function el(tag, options = {}, children = []) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(options)) {
+    if (value === null || value === undefined || value === false) {
+      continue;
     }
-    panel.append(buttons)
-  } else panel.append(el('p','Final status. No further changes.'))
-  const advice = el('div')
-  advice.role = 'status'
-  panel.append(group('advice',el('h3','Next Move'),advice,
-    action('Suggest my next move',e=>handlers.suggest(advice,e.target))))
-  const timeline = el('ol','','timeline')
-  for (const event of history) {
-    const entry = el('li',event.from_status ? event.from_status + ' → ' + event.to_status : 'Created as ' + event.to_status)
-    entry.append(el('time',time(event.changed_at)))
-    timeline.append(entry)
+    if (key === "text") {
+      node.textContent = String(value);
+    } else if (key === "className") {
+      node.className = value;
+    } else if (key === "dataset") {
+      Object.assign(node.dataset, value);
+    } else if (key.startsWith("on") && typeof value === "function") {
+      node.addEventListener(key.slice(2), value);
+    } else {
+      node.setAttribute(key, value === true ? "" : String(value));
+    }
   }
-  panel.append(el('h3','Status history'),timeline,el('time','Created ' + time(item.created_at)),
-    el('time','Updated ' + time(item.updated_at)))
-  return panel
+  for (const child of [].concat(children)) {
+    if (child === null || child === undefined || child === false) {
+      continue;
+    }
+    node.append(child instanceof Node ? child : document.createTextNode(String(child)));
+  }
+  return node;
+}
+
+function hiddenText(text) {
+  return el("span", { className: "visually-hidden", text });
+}
+
+export function stamp(status, { large = false } = {}) {
+  return el("span", { className: `stamp stamp-${statusSlug(status)}${large ? " stamp-large" : ""}` }, [
+    hiddenText("Status: "),
+    status,
+  ]);
+}
+
+function routeTicks(status) {
+  const reached = stageIndex(status);
+  const ticks = ROUTE_STOPS.map((stop, index) =>
+    el("i", { className: index <= reached ? "tick tick-on" : "tick" }),
+  );
+  return el(
+    "span",
+    { className: `ticks${status === "Rejected" ? " ticks-closed" : ""}`, "aria-hidden": "true" },
+    ticks,
+  );
+}
+
+function companyInitial(company) {
+  const letter = String(company || "").trim().charAt(0);
+  return letter ? letter.toUpperCase() : "?";
+}
+
+export function folderCard(application, selectedId) {
+  const due = dueLabel(application.deadline, application.status, isFinal(application.status));
+  const isSelected = String(application.id) === String(selectedId);
+  return el("li", { className: "folder-item" }, [
+    el(
+      "button",
+      {
+        type: "button",
+        className: "folder",
+        dataset: { id: String(application.id), status: statusSlug(application.status) },
+        "aria-current": isSelected ? "true" : null,
+      },
+      [
+        el("span", { className: "folder-tab", "aria-hidden": "true", text: companyInitial(application.company) }),
+        el("span", { className: "folder-body" }, [
+          el("span", { className: "folder-company", text: application.company }),
+          el("span", { className: "folder-position", text: application.position }),
+          el("span", { className: "folder-meta" }, [
+            el("span", { className: "folder-deadline" }, [hiddenText("Deadline "), formatDeadline(application.deadline)]),
+            due ? el("span", { className: `due due-${due.tone}`, text: due.text }) : null,
+          ]),
+        ]),
+        el("span", { className: "folder-side" }, [stamp(application.status), routeTicks(application.status)]),
+      ],
+    ),
+  ]);
+}
+
+export function skeletonList(count = 4) {
+  const items = Array.from({ length: count }, () =>
+    el("li", { className: "folder-item" }, [
+      el("span", { className: "folder folder-skeleton", "aria-hidden": "true" }, [
+        el("span", { className: "folder-tab" }),
+        el("span", { className: "folder-body" }, [
+          el("span", { className: "bone bone-wide" }),
+          el("span", { className: "bone" }),
+          el("span", { className: "bone bone-short" }),
+        ]),
+      ]),
+    ]),
+  );
+  return el("div", { className: "loading-block" }, [
+    el("p", { className: "loading-line", text: "Loading applications…" }),
+    el("ul", { className: "folder-list", role: "list" }, items),
+  ]);
+}
+
+export function emptyFolder({ onCreate }) {
+  return el("div", { className: "empty" }, [
+    el("img", {
+      className: "empty-art",
+      src: "/static/img/empty-folder.svg",
+      alt: "",
+      width: "220",
+      height: "170",
+    }),
+    el("h3", { className: "empty-title", text: "No applications yet" }),
+    el("p", {
+      className: "empty-text",
+      text: "Open a file for the first internship you are considering. Add the company, the role and the deadline, then move it forward as replies arrive.",
+    }),
+    el("button", { type: "button", className: "button button-primary", text: "Add your first application", onclick: onCreate }),
+  ]);
+}
+
+export function emptyFilter(status, { onShowAll }) {
+  return el("div", { className: "empty empty-filtered" }, [
+    el("p", { className: "empty-title", text: `No applications with status ${status}.` }),
+    el("p", { className: "empty-text", text: STATUS_DESCRIPTIONS[status] ? `${status} means: ${STATUS_DESCRIPTIONS[status].toLowerCase()}.` : "" }),
+    el("button", { type: "button", className: "button button-ghost", text: "Show all", onclick: onShowAll }),
+  ]);
+}
+
+export function ledgerFigures(counts) {
+  return STATUSES.map((status) =>
+    el("div", { className: `figure figure-${statusSlug(status)}` }, [
+      el("dt", { text: status }),
+      el("dd", { text: String(counts[status] || 0) }),
+    ]),
+  );
+}
+
+export function ledgerBar(counts, total) {
+  if (!total) {
+    return [el("span", { className: "bar-empty" })];
+  }
+  return STATUSES.filter((status) => counts[status]).map((status) => {
+    const segment = el("span", { className: `bar-segment bar-${statusSlug(status)}` });
+    segment.style.flexGrow = String(counts[status]);
+    return segment;
+  });
+}
+
+const STOP_STATE_TEXT = {
+  done: "completed",
+  current: "current stage",
+  ahead: "not reached yet",
+  stopped: "rejected at this stage",
+  closed: "closed",
+};
+
+function routeCaption(status, route) {
+  if (status === "Rejected") {
+    return route.stoppedAt >= 0
+      ? `Closed at the ${ROUTE_STOPS[route.stoppedAt].toLowerCase()} stage. Not selected.`
+      : "Closed. Not selected.";
+  }
+  if (status === "Accepted" || status === "Declined") {
+    return `File closed. ${STATUS_DESCRIPTIONS[status]}.`;
+  }
+  return `Stage ${route.reached + 1} of ${ROUTE_STOPS.length}. ${STATUS_DESCRIPTIONS[status] || ""}.`;
+}
+
+function progressFor(route) {
+  const value = route.reached < 0 ? 0 : route.reached / (ROUTE_STOPS.length - 1);
+  return String(value);
+}
+
+export function routeView(status, history, previousStatus) {
+  const route = describeRoute(status, history);
+  const stops = ROUTE_STOPS.map((stop, index) => {
+    let state;
+    if (status === "Rejected") {
+      state = index < route.stoppedAt ? "done" : index === route.stoppedAt ? "stopped" : "closed";
+    } else {
+      state = index < route.reached ? "done" : index === route.reached ? "current" : "ahead";
+    }
+    const label = index === ROUTE_STOPS.length - 1 && route.outcome && route.outcome !== "Rejected" ? route.outcome : stop;
+    return el("li", { className: `stop stop-${state}`, dataset: { state } }, [
+      el("span", { className: "stop-dot", "aria-hidden": "true" }),
+      el("span", { className: "stop-label", text: label }),
+      hiddenText(`, ${STOP_STATE_TEXT[state]}`),
+    ]);
+  });
+  const list = el("ol", { className: `route${status === "Rejected" ? " route-closed" : ""}`, "aria-label": "Application route" }, stops);
+  const target = progressFor(route);
+  if (previousStatus && previousStatus !== status) {
+    list.style.setProperty("--progress", progressFor(describeRoute(previousStatus, history)));
+    list.classList.add("route-advancing");
+    requestAnimationFrame(() => requestAnimationFrame(() => list.style.setProperty("--progress", target)));
+  } else {
+    list.style.setProperty("--progress", target);
+  }
+  return el("figure", { className: "route-figure" }, [
+    list,
+    el("figcaption", { className: "route-caption", text: routeCaption(status, route) }),
+  ]);
+}
+
+export function historyList(history) {
+  if (!history.length) {
+    return el("p", { className: "muted", text: "No history recorded yet." });
+  }
+  const items = history.map((entry) => {
+    const change = entry.from_status
+      ? [
+          el("span", { text: entry.from_status }),
+          el("span", { className: "arrow", "aria-hidden": "true", text: " → " }),
+          hiddenText(" to "),
+          el("span", { text: entry.to_status }),
+        ]
+      : [`Created as ${entry.to_status}`];
+    return el("li", { className: `entry entry-${statusSlug(entry.to_status)}` }, [
+      el("p", { className: "entry-change" }, change),
+      el("time", { className: "entry-time", datetime: entry.changed_at, text: formatTimestamp(entry.changed_at) }),
+    ]);
+  });
+  return el("ol", { className: "history" }, items);
+}
+
+export function detailsSkeleton() {
+  return [
+    el("p", { className: "loading-line", text: "Opening the file…" }),
+    el("span", { className: "bone bone-title", "aria-hidden": "true" }),
+    el("span", { className: "bone bone-wide", "aria-hidden": "true" }),
+    el("span", { className: "bone bone-route", "aria-hidden": "true" }),
+    el("span", { className: "bone", "aria-hidden": "true" }),
+    el("span", { className: "bone bone-short", "aria-hidden": "true" }),
+  ];
+}
+
+export function detailsView(application, history, handlers, options = {}) {
+  const due = dueLabel(application.deadline, application.status, isFinal(application.status));
+  const actions = NEXT_ACTIONS[application.status] || [];
+  const fileNumber = String(application.id).padStart(4, "0");
+
+  const head = el("header", { className: "file-head" }, [
+    el("p", { className: "file-number" }, [hiddenText("File number "), `No. ${fileNumber}`]),
+    el("h2", { className: "file-company", id: "details-title", tabindex: "-1", text: application.company }),
+    el("p", { className: "file-position", text: application.position }),
+    el("div", { className: "file-stamp" }, [
+      stamp(application.status, { large: true }),
+      el("p", { className: "file-stamp-note", text: STATUS_DESCRIPTIONS[application.status] || "" }),
+    ]),
+  ]);
+
+  const facts = el("dl", { className: "facts" }, [
+    el("div", {}, [
+      el("dt", { text: "Deadline" }),
+      el("dd", {}, [
+        formatDeadline(application.deadline),
+        due ? el("span", { className: `due due-${due.tone}`, text: due.text }) : null,
+      ]),
+    ]),
+    el("div", {}, [el("dt", { text: "Opened" }), el("dd", { text: formatTimestamp(application.created_at) })]),
+    el("div", {}, [el("dt", { text: "Last updated" }), el("dd", { text: formatTimestamp(application.updated_at) })]),
+  ]);
+
+  const notes = el("section", { className: "file-section", "aria-labelledby": "notes-title" }, [
+    el("h3", { id: "notes-title", text: "Notes" }),
+    application.notes
+      ? el("p", { className: "notes", text: application.notes })
+      : el("p", { className: "muted", text: "No notes yet. Use Edit to add contacts, links or interview prep." }),
+  ]);
+
+  const actionButtons = actions.length
+    ? el(
+        "div",
+        { className: "action-row" },
+        actions.map((action) =>
+          el("button", {
+            type: "button",
+            className: `button button-${action.tone}`,
+            dataset: { transition: action.to },
+            text: action.label,
+            onclick: (event) => handlers.onStatus(action.to, event.currentTarget),
+          }),
+        ),
+      )
+    : el("p", { className: "final-note", text: "Final status. No further changes." });
+
+  const nextStep = el("section", { className: "file-section", "aria-labelledby": "next-step-title" }, [
+    el("h3", { id: "next-step-title", text: "Next step" }),
+    actionButtons,
+    el("p", { className: "inline-alert", id: "status-feedback", role: "alert", hidden: !options.statusMessage, text: options.statusMessage || "" }),
+  ]);
+
+  const adviceOutput = el("div", { className: "advice", id: "advice-output", "aria-live": "polite" });
+  const nextMove = el("section", { className: "file-section next-move", "aria-labelledby": "next-move-title" }, [
+    el("h3", { id: "next-move-title", text: "Next Move" }),
+    el("p", {
+      className: "muted",
+      text: "Optional. Ask for one suggestion based on this file's status and deadline. Only those two facts leave the server.",
+    }),
+    el("button", {
+      type: "button",
+      className: "button button-ghost",
+      id: "next-move-button",
+      text: "Suggest my next move",
+      onclick: (event) => handlers.onNextMove(event.currentTarget, adviceOutput),
+    }),
+    adviceOutput,
+  ]);
+
+  const historySection = el("section", { className: "file-section", "aria-labelledby": "history-title" }, [
+    el("h3", { id: "history-title", text: "History" }),
+    historyList(history),
+  ]);
+
+  const tools = el("footer", { className: "file-tools" }, [
+    el("button", { type: "button", className: "button button-ghost", text: "Edit", onclick: (event) => handlers.onEdit(event.currentTarget) }),
+    el("button", { type: "button", className: "button button-danger-ghost", text: "Delete", onclick: (event) => handlers.onDelete(event.currentTarget) }),
+  ]);
+
+  return [head, routeView(application.status, history, options.previousStatus), facts, nextStep, notes, nextMove, historySection, tools];
+}
+
+export function adviceView(result) {
+  const source = result?.source === "claude" ? "Claude" : "Rule-based";
+  return [
+    el("p", { className: "advice-text", text: String(result?.advice || "No suggestion was returned.") }),
+    el("p", { className: "advice-source" }, [hiddenText("Source: "), el("span", { className: "badge", text: source })]),
+  ];
 }
