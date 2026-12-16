@@ -27,6 +27,7 @@ CSS 225 Web Programming Fundamentals, final project, topic 11.
 - [Frontend states](#frontend-states)
 - [Optional Next Move advice](#optional-next-move-advice)
 - [Tests and reproducibility](#tests-and-reproducibility)
+- [Run with Docker and deploy](#run-with-docker-and-deploy)
 - [Demo walkthrough](#demo-walkthrough)
 - [Project structure](#project-structure)
 - [Team and contributions](#team-and-contributions)
@@ -463,6 +464,26 @@ Reproducibility:
 - The seed is deterministic and relative to the day it runs, so the demo always has current, overdue and past deadlines.
 - Manual checks the course asks for: full browser CRUD, persistence after page reload **and** after restarting `uvicorn`, and the accepted and rejected paths of the workflow. Run them with the [Demo walkthrough](#demo-walkthrough).
 
+## Run with Docker and deploy
+
+`compose.yaml` runs three containers: PostgreSQL 17, the application and Caddy in front of it. On start the application applies migrations and creates the demo accounts if they do not exist yet. The database and the HTTPS certificates live in Docker volumes, so they survive restarts.
+
+Create `.env` next to `compose.yaml` with real random values:
+
+```bash
+cat > .env <<ENV
+POSTGRES_PASSWORD=$(python3 -c "import secrets; print(secrets.token_hex(24))")
+JWT_SECRET=$(python3 -c "import secrets; print(secrets.token_urlsafe(48))")
+DEMO_PASSWORD=<a demo-only password, at least 8 characters>
+SITE_ADDRESS=:80
+ENV
+docker compose up -d --build
+```
+
+With `SITE_ADDRESS=:80` the site opens at <http://localhost>. On a server with a public IP, set `SITE_ADDRESS` to a domain that points to it, for example `203.0.113.10.sslip.io`; Caddy then gets a free Let's Encrypt certificate and serves HTTPS on port 443. The server needs ports 80 and 443 open. `ANTHROPIC_API_KEY` in `.env` turns on Next Move; without it the rules give the advice.
+
+To update a running server: `git pull && docker compose up -d --build`.
+
 ## Demo walkthrough
 
 `python -m scripts.seed_demo` creates two accounts on the reserved `example.com` domain. All companies are invented. Both use `DEMO_PASSWORD`.
@@ -545,6 +566,8 @@ tests/               conftest.py, API tests, test_database.py
 docs/ERD.md          ER diagram and constraint reference
 requirements.txt     pinned runtime and test dependencies
 requirements-ai.txt  optional Next Move dependency
+Dockerfile           application image
+compose.yaml         PostgreSQL, application and Caddy (HTTPS) for a server
 .env.example         configuration placeholders
 ```
 
@@ -584,7 +607,7 @@ AI assistants were used significantly during development: to compare topic and a
 - Deleting an application permanently deletes its history.
 - No pagination; fine for a personal list, not for thousands of records.
 - Deadlines are dates without time zones. Countdown labels use the browser's local date; Next Move uses the server's date.
-- No deployment is included; the application runs locally.
+- One server, one database container, no backups or monitoring; enough for a course demo, not for real users.
 - Not in scope for this topic: scraping, CV uploads, employer accounts, email and automatic applications.
 
 ## Submission note
