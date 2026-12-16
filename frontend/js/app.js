@@ -13,6 +13,7 @@ import {
   emptyFolder,
   emptySearch,
   folderCard,
+  insightsView,
   ledgerBar,
   ledgerFigures,
   skeletonList,
@@ -55,6 +56,7 @@ const els = {
   overdueFigure: byId("overdue-figure"),
   agendaList: byId("agenda-list"),
   agendaEmpty: byId("agenda-empty"),
+  insightsBody: byId("insights-body"),
   interviewDialog: byId("interview-dialog"),
   interviewForm: byId("interview-form"),
   interviewTitle: byId("interview-title"),
@@ -121,6 +123,7 @@ function emptyState() {
     interviews: [],
     editingInterview: null,
     agendaTicket: 0,
+    insightsTicket: 0,
     detailsTrigger: null,
     formMode: "create",
     busy: false,
@@ -304,6 +307,7 @@ function resetEverything() {
   els.ledgerTotal.textContent = "";
   els.agendaList.replaceChildren();
   els.agendaEmpty.hidden = true;
+  els.insightsBody.replaceChildren();
   els.dueSoon.textContent = "0";
   els.overdue.textContent = "0";
   els.sessionEmail.textContent = "";
@@ -732,6 +736,7 @@ async function loadApplications({ skeleton = false } = {}) {
     renderLedger();
     renderList();
     loadAgenda();
+    loadInsights();
   } catch (error) {
     if (isStale(generation) || ticket !== state.listTicket || error.sessionEnded) {
       return;
@@ -767,6 +772,23 @@ async function loadAgenda() {
     els.agendaList.replaceChildren();
     els.agendaEmpty.textContent = "Upcoming interviews could not be loaded.";
     els.agendaEmpty.hidden = false;
+  }
+}
+
+async function loadInsights() {
+  const generation = sessionGeneration;
+  const ticket = ++state.insightsTicket;
+  try {
+    const analytics = await api.analytics();
+    if (isStale(generation) || ticket !== state.insightsTicket) {
+      return;
+    }
+    els.insightsBody.replaceChildren(...insightsView(analytics || {}));
+  } catch (error) {
+    if (isStale(generation) || ticket !== state.insightsTicket || error.sessionEnded) {
+      return;
+    }
+    els.insightsBody.replaceChildren(el("p", { className: "agenda-empty", text: "Insights could not be loaded." }));
   }
 }
 

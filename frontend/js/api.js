@@ -183,6 +183,7 @@ export const api = {
   deleteInterview: (id, interviewId) =>
     request("DELETE", `/api/applications/${encodeURIComponent(id)}/interviews/${encodeURIComponent(interviewId)}`),
   upcomingInterviews: () => request("GET", "/api/interviews/upcoming?limit=3"),
+  analytics: () => request("GET", "/api/analytics"),
   deleteChecklistItem: (id, itemId) =>
     request("DELETE", `/api/applications/${encodeURIComponent(id)}/checklist/${encodeURIComponent(itemId)}`),
 };
