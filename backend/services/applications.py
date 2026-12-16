@@ -1,4 +1,4 @@
-from sqlalchemy import select
+from sqlalchemy import case, func, or_, select
 from sqlalchemy.orm import Session
 
 from backend.models import Application, StatusHistory
@@ -24,11 +24,40 @@ def is_transition_allowed(current: str, target: str) -> bool:
     return target in ALLOWED_TRANSITIONS.get(current, frozenset())
 
 
-def list_applications(db: Session, user_id: int, status: str | None = None) -> list[Application]:
+PRIORITY_RANK = case({"Dream": 0, "Target": 1, "Backup": 2}, value=Application.priority, else_=3)
+
+SORT_ORDERS = {
+    "deadline": (Application.deadline, Application.id),
+    "updated": (Application.updated_at.desc(), Application.id.desc()),
+    "company": (func.lower(Application.company), Application.id),
+    "priority": (PRIORITY_RANK, Application.deadline, Application.id),
+}
+
+
+def search_pattern(text: str) -> str:
+    escaped = text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return f"%{escaped}%"
+
+
+def list_applications(
+    db: Session,
+    user_id: int,
+    status: str | None = None,
+    search: str | None = None,
+    sort: str = "deadline",
+) -> list[Application]:
     query = select(Application).where(Application.user_id == user_id)
     if status is not None:
         query = query.where(Application.status == status)
-    query = query.order_by(Application.deadline, Application.id)
+    if search:
+        pattern = search_pattern(search)
+        query = query.where(
+            or_(
+                Application.company.ilike(pattern, escape="\\"),
+                Application.position.ilike(pattern, escape="\\"),
+            )
+        )
+    query = query.order_by(*SORT_ORDERS[sort])
     return list(db.scalars(query))
 
 
@@ -53,6 +82,7 @@ def create_application(db: Session, user_id: int, data: ApplicationCreate) -> Ap
         position=data.position,
         deadline=data.deadline,
         notes=data.notes,
+        priority=data.priority,
         status=INITIAL_STATUS,
     )
     db.add(application)

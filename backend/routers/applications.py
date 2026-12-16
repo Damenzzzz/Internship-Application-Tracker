@@ -5,6 +5,7 @@ from fastapi import APIRouter, Query, Response, status
 from backend.schemas.applications import (
     ApplicationCreate,
     ApplicationResponse,
+    ApplicationSort,
     ApplicationStatus,
     ApplicationUpdate,
     HistoryResponse,
@@ -23,8 +24,12 @@ def list_applications(
     user: CurrentUser,
     db: DbSession,
     status_filter: Annotated[ApplicationStatus | None, Query(alias="status")] = None,
+    search: Annotated[str | None, Query(alias="q", max_length=120)] = None,
+    sort: ApplicationSort = "deadline",
 ) -> list[ApplicationResponse]:
-    applications = application_service.list_applications(db, user.id, status_filter)
+    applications = application_service.list_applications(
+        db, user.id, status_filter, (search or "").strip() or None, sort
+    )
     return [ApplicationResponse.model_validate(item) for item in applications]
 
 

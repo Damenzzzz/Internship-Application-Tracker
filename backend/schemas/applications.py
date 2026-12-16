@@ -11,10 +11,12 @@ from pydantic import (
     field_validator,
 )
 
-from backend.models import APPLICATION_STATUSES
+from backend.models import APPLICATION_PRIORITIES, APPLICATION_STATUSES
 from backend.schemas.common import StrictRequest
 
 ApplicationStatus = Literal[APPLICATION_STATUSES]
+ApplicationPriority = Literal[APPLICATION_PRIORITIES]
+ApplicationSort = Literal["deadline", "updated", "company", "priority"]
 CompanyText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
 PositionText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
 NotesText = Annotated[str, StringConstraints(max_length=2000)]
@@ -37,6 +39,7 @@ class ApplicationCreate(StrictRequest):
     position: PositionText
     deadline: Deadline
     notes: NotesText = ""
+    priority: ApplicationPriority = "Target"
 
 
 class ApplicationUpdate(StrictRequest):
@@ -44,8 +47,9 @@ class ApplicationUpdate(StrictRequest):
     position: PositionText | None = None
     deadline: Deadline | None = None
     notes: NotesText | None = None
+    priority: ApplicationPriority | None = None
 
-    @field_validator("company", "position", "deadline", "notes", mode="before")
+    @field_validator("company", "position", "deadline", "notes", "priority", mode="before")
     @classmethod
     def reject_null(cls, value: object) -> object:
         if value is None:
@@ -72,6 +76,7 @@ class ApplicationResponse(BaseModel):
     deadline: date
     notes: str
     status: ApplicationStatus
+    priority: ApplicationPriority
     created_at: datetime
     updated_at: datetime
 

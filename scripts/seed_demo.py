@@ -47,6 +47,16 @@ DEMO_DATA = {
     ],
 }
 
+DEMO_PRIORITIES = {
+    "Kestrel Robotics": "Dream",
+    "Fernhill Energy": "Dream",
+    "Quillstone Software": "Dream",
+    "Granitegate Security": "Dream",
+    "Lumenfield Health": "Backup",
+    "Harborpine Media": "Backup",
+    "Marigold Mobility": "Backup",
+}
+
 
 def seed(session, password, reset=False):
     if not password or len(password) < 8:
@@ -79,6 +89,7 @@ def seed(session, password, reset=False):
                     previous = status
                 user.applications.append(Application(
                     company=company, position=position, notes=notes,
+                    priority=DEMO_PRIORITIES.get(company, "Target"),
                     deadline=anchor.date() + timedelta(days=offset),
                     created_at=history[0].changed_at, updated_at=history[-1].changed_at,
                     status=history[-1].to_status, history=history,

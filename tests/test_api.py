@@ -165,7 +165,10 @@ def test_create_application_starts_planned_with_history_and_persists(client, reg
     assert created["company"] == "Kestrel Robotics"
     assert created["notes"] == ""
     assert created["created_at"].endswith("Z")
-    assert set(created) == {"id", "company", "position", "deadline", "notes", "status", "created_at", "updated_at"}
+    assert created["priority"] == "Target"
+    assert set(created) == {
+        "id", "company", "position", "deadline", "notes", "status", "priority", "created_at", "updated_at",
+    }
     history = client.get(f"/api/applications/{created['id']}/history", headers=headers).json()
     assert [(item["from_status"], item["to_status"]) for item in history] == [(None, "Planned")]
 
@@ -239,6 +242,65 @@ def test_list_is_sorted_by_deadline_and_filtered_on_server(client, register_and_
     assert [item["id"] for item in applied.json()] == [later["id"]]
     assert offers.json() == []
     assert unknown.status_code == 422
+
+
+def test_priority_is_validated_and_editable(client, register_and_login):
+    headers = register_and_login("ava.demo@example.com")
+    dream = create_application(client, headers, priority="Dream")
+
+    invalid = client.post("/api/applications", json=application_payload(priority="Urgent"), headers=headers)
+    cleared = client.patch(f"/api/applications/{dream['id']}", json={"priority": None}, headers=headers)
+    lowered = client.patch(f"/api/applications/{dream['id']}", json={"priority": "Backup"}, headers=headers)
+
+    assert dream["priority"] == "Dream"
+    assert invalid.status_code == 422
+    assert ("body", "priority") in error_fields(invalid)
+    assert cleared.status_code == 422
+    assert lowered.status_code == 200
+    assert lowered.json()["priority"] == "Backup"
+
+
+def test_search_matches_company_or_position_and_escapes_wildcards(client, register_and_login):
+    headers = register_and_login("ava.demo@example.com")
+    other = register_and_login("ben.demo@example.com")
+    ledger = create_application(client, headers, company="Orchard Ledger", position="Backend Developer Intern")
+    studio = create_application(client, headers, company="Saltmarsh Studio", position="Frontend Developer Intern")
+    percent = create_application(client, headers, company="100% Labs", position="QA_Intern")
+    create_application(client, other, company="Orchard Ledger", position="Backend Developer Intern")
+
+    def search(text, **params):
+        response = client.get("/api/applications", params={"q": text, **params}, headers=headers)
+        assert response.status_code == 200, response.text
+        return [item["id"] for item in response.json()]
+
+    assert search("ledger") == [ledger["id"]]
+    assert search("FRONTEND") == [studio["id"]]
+    assert sorted(search("developer")) == sorted([ledger["id"], studio["id"]])
+    assert search("%") == [percent["id"]]
+    assert search("_") == [percent["id"]]
+    assert len(search("   ")) == 3
+    assert search("developer", status="Applied") == []
+    too_long = client.get("/api/applications", params={"q": "x" * 121}, headers=headers)
+    assert too_long.status_code == 422
+
+
+def test_list_sort_options(client, register_and_login):
+    headers = register_and_login("ava.demo@example.com")
+    backup = create_application(client, headers, company="bluepeak Labs", deadline="2027-01-10", priority="Backup")
+    dream = create_application(client, headers, company="Tidewater Freight", deadline="2027-03-01", priority="Dream")
+    target = create_application(client, headers, company="Kestrel Robotics", deadline="2027-02-01")
+    client.patch(f"/api/applications/{backup['id']}", json={"notes": "Touched last."}, headers=headers)
+
+    def ordered(sort):
+        response = client.get("/api/applications", params={"sort": sort}, headers=headers)
+        assert response.status_code == 200, response.text
+        return [item["id"] for item in response.json()]
+
+    assert ordered("deadline") == [backup["id"], target["id"], dream["id"]]
+    assert ordered("company") == [backup["id"], target["id"], dream["id"]]
+    assert ordered("priority") == [dream["id"], target["id"], backup["id"]]
+    assert ordered("updated")[0] == backup["id"]
+    assert client.get("/api/applications", params={"sort": "random"}, headers=headers).status_code == 422
 
 
 def test_update_changes_only_sent_fields(client, register_and_login):
