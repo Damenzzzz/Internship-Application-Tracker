@@ -2,7 +2,19 @@ from __future__ import annotations
 
 from datetime import date, datetime
 
-from sqlalchemy import Boolean, CheckConstraint, Date, DateTime, ForeignKey, Index, String, Text, false, func
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    Date,
+    DateTime,
+    ForeignKey,
+    Index,
+    SmallInteger,
+    String,
+    Text,
+    false,
+    func,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 
 from backend.database import Base
@@ -19,12 +31,18 @@ class User(Base):
     __tablename__ = "users"
     __table_args__ = (
         CheckConstraint("email = lower(btrim(email))", name="email_normalised"),
+        CheckConstraint("graduation_year BETWEEN 1990 AND 2100", name="graduation_year_range"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     email: Mapped[str] = mapped_column(String(254), unique=True)
     password_hash: Mapped[str] = mapped_column(String(255))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    full_name: Mapped[str] = mapped_column(String(120), default="", server_default="")
+    university: Mapped[str] = mapped_column(String(120), default="", server_default="")
+    major: Mapped[str] = mapped_column(String(120), default="", server_default="")
+    graduation_year: Mapped[int | None] = mapped_column(SmallInteger)
+    target_role: Mapped[str] = mapped_column(String(120), default="", server_default="")
 
     applications: Mapped[list[Application]] = relationship(
         back_populates="user", cascade="all, delete-orphan", passive_deletes=True

@@ -85,6 +85,23 @@ DEMO_INTERVIEWS = {
     ],
 }
 
+DEMO_PROFILES = {
+    "ava.demo@example.com": {
+        "full_name": "Ava Demo",
+        "university": "Demo University of Technology",
+        "major": "Computer Science",
+        "graduation_year": 2027,
+        "target_role": "Data or backend internship",
+    },
+    "ben.demo@example.com": {
+        "full_name": "Ben Demo",
+        "university": "Demo University of Technology",
+        "major": "Information Security",
+        "graduation_year": 2028,
+        "target_role": "Security analyst internship",
+    },
+}
+
 
 def seed(session, password, reset=False):
     if not password or len(password) < 8:
@@ -104,7 +121,8 @@ def seed(session, password, reset=False):
 
         for email, records in DEMO_DATA.items():
             user = User(email=email, password_hash=hasher.hash(password),
-                        created_at=anchor - timedelta(days=max(row[4][0][1] for row in records)))
+                        created_at=anchor - timedelta(days=max(row[4][0][1] for row in records)),
+                        **DEMO_PROFILES[email])
             session.add(user)
             for company, position, offset, notes, path in records:
                 history = []
