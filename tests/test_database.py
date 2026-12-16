@@ -1,5 +1,6 @@
 import os
 import secrets
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime
 
 import pytest
@@ -178,6 +179,7 @@ def test_seed_creates_two_accounts_with_valid_histories(session):
                     assert current.changed_at.astimezone(UTC).date() <= app.deadline
             assert app.status == app.history[-1].to_status
             assert app.updated_at == app.history[-1].changed_at
+            assert app.updated_at.astimezone(UTC).strftime("%H:%M") == f"09:{25 + 5 * len(app.history)}"
 
 
 def test_seed_is_idempotent_and_reset_is_scoped(session):
@@ -204,3 +206,31 @@ def test_seed_password_is_argon2id(session):
     for stored in hashes:
         assert stored.startswith("$argon2id$")
         assert PasswordHasher().verify(stored, password)
+
+
+def test_seed_uses_planned_demo_companies(session):
+    seed(session, password)
+    rows = session.execute(
+        select(User.email, Application.company).join(Application.user)
+    ).all()
+    companies = {email: {company for mail, company in rows if mail == email} for email, _ in rows}
+    assert companies["ava.demo@example.com"] == {
+        "Bluepeak Labs", "Kestrel Robotics", "Lumenfield Health", "Orchard Ledger",
+        "Saltmarsh Studio", "Tidewater Freight", "Fernhill Energy", "Quillstone Software",
+        "Marigold Mobility", "Ridgeway Data", "Harborpine Media",
+    }
+    assert companies["ben.demo@example.com"] == {
+        "Granitegate Security", "Bluepeak Labs", "Kestrel Robotics",
+    }
+
+
+def test_concurrent_seeds_create_one_set(session):
+    def run_seed(_):
+        with Session(engine) as worker:
+            seed(worker, password)
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        list(executor.map(run_seed, range(2)))
+    assert count(session, User) == 2
+    assert count(session, Application) == 14
+    assert count(session, StatusHistory) == 37

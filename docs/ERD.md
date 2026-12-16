@@ -134,7 +134,7 @@ python -m scripts.seed_demo --reset
 python -m pytest tests/test_database.py -q
 ```
 
-The second seed skips existing demo accounts. Reset replaces only ava.demo@example.com and ben.demo@example.com. In psql on the development database, verify the schema, counts and hash format without displaying any hashes.
+The second seed skips existing demo accounts. Reset replaces only ava.demo@example.com and ben.demo@example.com. A PostgreSQL advisory lock makes parallel seed runs wait, so only one of them creates the demo data. In psql on the development database, verify the schema, counts and hash format without displaying any hashes.
 
 ```sql
 \d+ applications
