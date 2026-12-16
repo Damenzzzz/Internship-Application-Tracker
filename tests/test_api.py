@@ -167,8 +167,10 @@ def test_create_application_starts_planned_with_history_and_persists(client, reg
     assert created["created_at"].endswith("Z")
     assert created["priority"] == "Target"
     assert set(created) == {
-        "id", "company", "position", "deadline", "notes", "status", "priority", "created_at", "updated_at",
+        "id", "company", "position", "deadline", "notes", "status", "priority", "website",
+        "created_at", "updated_at",
     }
+    assert created["website"] == ""
     history = client.get(f"/api/applications/{created['id']}/history", headers=headers).json()
     assert [(item["from_status"], item["to_status"]) for item in history] == [(None, "Planned")]
 
@@ -258,6 +260,49 @@ def test_priority_is_validated_and_editable(client, register_and_login):
     assert cleared.status_code == 422
     assert lowered.status_code == 200
     assert lowered.json()["priority"] == "Backup"
+
+
+@pytest.mark.parametrize(("entered", "stored"), [
+    ("https://www.Stripe.com/jobs?team=data", "stripe.com"),
+    ("careers.kaspi.kz", "careers.kaspi.kz"),
+    ("http://example.org.", "example.org"),
+    ("пример.рф", "xn--e1afmkfd.xn--p1ai"),
+    ("   ", ""),
+])
+def test_website_is_stored_as_a_host(client, register_and_login, entered, stored):
+    headers = register_and_login("ava.demo@example.com")
+
+    created = create_application(client, headers, website=entered)
+
+    assert created["website"] == stored
+
+
+@pytest.mark.parametrize("entered", [
+    "not a site", "javascript:alert(1)", "ftp://example.com", "localhost", "https://", "10.0.0.1",
+    "user@example.com", "example.com:8080", "-bad-.com", "x" * 256,
+])
+def test_website_rejects_anything_but_a_domain(client, register_and_login, entered):
+    headers = register_and_login("ava.demo@example.com")
+
+    response = client.post("/api/applications", json=application_payload(website=entered), headers=headers)
+
+    assert response.status_code == 422
+    assert ("body", "website") in error_fields(response)
+
+
+def test_website_can_be_changed_and_cleared(client, register_and_login):
+    headers = register_and_login("ava.demo@example.com")
+    created = create_application(client, headers, website="stripe.com")
+    path = f"/api/applications/{created['id']}"
+
+    changed = client.patch(path, json={"website": "https://www.notion.so/careers"}, headers=headers)
+    nulled = client.patch(path, json={"website": None}, headers=headers)
+    cleared = client.patch(path, json={"website": ""}, headers=headers)
+
+    assert changed.json()["website"] == "notion.so"
+    assert nulled.status_code == 422
+    assert cleared.status_code == 200
+    assert cleared.json()["website"] == ""
 
 
 def test_search_matches_company_or_position_and_escapes_wildcards(client, register_and_login):

@@ -83,6 +83,7 @@ def create_application(db: Session, user_id: int, data: ApplicationCreate) -> Ap
         deadline=data.deadline,
         notes=data.notes,
         priority=data.priority,
+        website=data.website,
         status=INITIAL_STATUS,
     )
     db.add(application)
