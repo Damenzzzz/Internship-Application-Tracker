@@ -3,6 +3,7 @@ import threading
 import time
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
+from email.message import Message
 
 import jwt
 import pytest
@@ -17,6 +18,7 @@ from sqlalchemy import func, select
 from backend.config import settings
 from backend.services import advice as advice_service
 from backend.services import applications as application_service
+from backend.services import logos as logo_service
 
 PASSWORD = "correct-horse-42"
 
@@ -928,3 +930,93 @@ def test_password_change_requires_current_password(client, register_and_login):
     assert changed.status_code == 204
     assert old_login.status_code == 401
     assert new_login.status_code == 200
+
+
+@pytest.fixture
+def logo_source(monkeypatch):
+    calls = []
+    logos = {"stripe.com": logo_service.Logo(content=b"\x89PNG-stripe", media_type="image/png")}
+
+    def fake_download(host):
+        calls.append(host)
+        return logos.get(host)
+
+    monkeypatch.setattr(logo_service, "_cache", {})
+    monkeypatch.setattr(logo_service, "download_logo", fake_download)
+    return calls
+
+
+def test_logo_is_served_and_cached(client, logo_source):
+    first = client.get("/api/logos/stripe.com")
+    second = client.get("/api/logos/stripe.com")
+
+    assert first.status_code == 200
+    assert first.content == b"\x89PNG-stripe"
+    assert first.headers["content-type"] == "image/png"
+    assert "max-age" in first.headers["cache-control"]
+    assert first.headers["content-security-policy"] == "default-src 'none'"
+    assert second.content == first.content
+    assert logo_source == ["stripe.com"]
+
+
+def test_missing_or_invalid_logo_host_returns_404(client, logo_source):
+    unknown = client.get("/api/logos/bluepeak-labs.example")
+    again = client.get("/api/logos/bluepeak-labs.example")
+    local = client.get("/api/logos/localhost")
+    upper = client.get("/api/logos/Stripe.com")
+
+    assert [unknown.status_code, again.status_code, local.status_code, upper.status_code] == [404, 404, 404, 404]
+    assert logo_source == ["bluepeak-labs.example"]
+
+
+class FakeLogoResponse:
+    def __init__(self, content, media_type):
+        self.content = content
+        self.headers = Message()
+        self.headers["Content-Type"] = media_type
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def read(self, limit):
+        return self.content[:limit]
+
+
+@pytest.mark.parametrize(("content", "media_type", "expected"), [
+    (b"icon", "image/x-icon", True),
+    (b"<svg onload=alert(1)>", "image/svg+xml", False),
+    (b"<html>", "text/html", False),
+    (b"", "image/png", False),
+    (b"x" * (logo_service.MAX_LOGO_BYTES + 1), "image/png", False),
+])
+def test_download_keeps_only_small_raster_images(monkeypatch, content, media_type, expected):
+    requested = []
+
+    def fake_urlopen(request, timeout):
+        requested.append((request.full_url, timeout))
+        return FakeLogoResponse(content, media_type)
+
+    monkeypatch.setattr(logo_service.urllib.request, "urlopen", fake_urlopen)
+
+    logo = logo_service.download_logo("stripe.com")
+
+    assert (logo is not None) is expected
+    assert requested == [("https://icons.duckduckgo.com/ip3/stripe.com.ico", logo_service.LOGO_TIMEOUT_SECONDS)]
+
+
+def test_network_failure_is_not_cached(monkeypatch):
+    attempts = []
+
+    def failing_download(host):
+        attempts.append(host)
+        raise TimeoutError
+
+    monkeypatch.setattr(logo_service, "_cache", {})
+    monkeypatch.setattr(logo_service, "download_logo", failing_download)
+
+    assert logo_service.find_logo("stripe.com") is None
+    assert logo_service.find_logo("stripe.com") is None
+    assert attempts == ["stripe.com", "stripe.com"]
