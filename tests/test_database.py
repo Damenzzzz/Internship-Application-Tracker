@@ -179,6 +179,7 @@ def test_seed_creates_two_accounts_with_valid_histories(session):
                     assert current.changed_at.astimezone(UTC).date() <= app.deadline
             assert app.status == app.history[-1].to_status
             assert app.updated_at == app.history[-1].changed_at
+            assert app.updated_at.astimezone(UTC).strftime("%H:%M") == f"09:{25 + 5 * len(app.history)}"
 
 
 def test_seed_is_idempotent_and_reset_is_scoped(session):

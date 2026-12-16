@@ -74,7 +74,7 @@ def seed(session, password, reset=False):
                 for index, (status, days_ago) in enumerate(path):
                     history.append(StatusHistory(
                         from_status=previous, to_status=status,
-                        changed_at=anchor - timedelta(days=days_ago) + timedelta(minutes=index),
+                        changed_at=anchor - timedelta(days=days_ago) + timedelta(minutes=5 * index),
                     ))
                     previous = status
                 user.applications.append(Application(
