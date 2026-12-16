@@ -78,7 +78,8 @@ function collectFieldErrors(detail) {
 
 function messageFor(status, payload, path) {
   if (status === 404 && path.startsWith("/api/applications")) {
-    return NOT_FOUND_MESSAGE;
+    const detail = typeof payload?.detail === "string" ? payload.detail.trim() : "";
+    return detail && detail !== "Application not found." ? detail : NOT_FOUND_MESSAGE;
   }
   if (status >= 500) {
     return `The server could not finish the request (error ${status}). Try again in a moment.`;
@@ -167,4 +168,10 @@ export const api = {
   changeStatus: (id, status) => request("PATCH", `/api/applications/${encodeURIComponent(id)}/status`, { status }),
   getHistory: (id) => request("GET", `/api/applications/${encodeURIComponent(id)}/history`),
   suggestNextMove: (id) => request("POST", `/api/applications/${encodeURIComponent(id)}/next-move`),
+  listChecklist: (id) => request("GET", `/api/applications/${encodeURIComponent(id)}/checklist`),
+  addChecklistItem: (id, label) => request("POST", `/api/applications/${encodeURIComponent(id)}/checklist`, { label }),
+  updateChecklistItem: (id, itemId, fields) =>
+    request("PATCH", `/api/applications/${encodeURIComponent(id)}/checklist/${encodeURIComponent(itemId)}`, fields),
+  deleteChecklistItem: (id, itemId) =>
+    request("DELETE", `/api/applications/${encodeURIComponent(id)}/checklist/${encodeURIComponent(itemId)}`),
 };

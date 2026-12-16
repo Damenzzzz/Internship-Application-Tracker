@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 if not (os.getenv("TEST_DATABASE_URL") or dotenv_values().get("TEST_DATABASE_URL")):
     pytest.skip("TEST_DATABASE_URL is required for database tests", allow_module_level=True)
 
-from backend.models import APPLICATION_STATUSES, Application, Base, StatusHistory, User
+from backend.models import APPLICATION_STATUSES, Application, Base, ChecklistItem, StatusHistory, User
 from scripts.seed_demo import seed
 
 TEST_DATABASE_URL = os.environ["TEST_DATABASE_URL"]
@@ -39,7 +39,7 @@ config = Config("alembic.ini")
 config.set_main_option("sqlalchemy.url", TEST_DATABASE_URL.replace("%", "%%"))
 password = secrets.token_urlsafe(16)
 password_hash = PasswordHasher().hash(password)
-tables = {"users", "applications", "status_history"}
+tables = {"users", "applications", "status_history", "checklist_items"}
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -157,6 +157,18 @@ def test_cascade_delete_user_removes_applications_and_history(session):
     assert count(session, Application) == count(session, StatusHistory) == 0
 
 
+def test_checklist_label_required_and_removed_with_application(session):
+    app = add_application(session)
+    with pytest.raises(IntegrityError), session.begin_nested():
+        session.add(ChecklistItem(application_id=app.id, label="  "))
+        session.flush()
+    session.add(ChecklistItem(application_id=app.id, label="CV"))
+    session.flush()
+    assert session.scalar(select(ChecklistItem.done)) is False
+    session.execute(delete(Application).where(Application.id == app.id))
+    assert count(session, ChecklistItem) == 0
+
+
 def test_failed_transaction_leaves_no_partial_rows(session):
     with pytest.raises(IntegrityError), session.begin():
         app = add_application(session)
@@ -181,6 +193,8 @@ def test_seed_creates_two_accounts_with_valid_histories(session):
     assert {app.status for app in ava.applications} == set(APPLICATION_STATUSES)
     assert sorted(app.status for app in ben.applications) == ["Applied", "Interview", "Planned"]
     assert {app.priority for app in ava.applications} == {"Dream", "Target", "Backup"}
+    assert count(session, ChecklistItem) == 13
+    assert session.scalar(select(func.count()).where(ChecklistItem.done)) == 8
     for user in (ava, ben):
         for app in user.applications:
             first = app.history[0]

@@ -7,7 +7,7 @@ from argon2 import PasswordHasher
 from sqlalchemy import delete, func, select
 
 from backend.database import SessionLocal
-from backend.models import APPLICATION_STATUSES, Application, StatusHistory, User
+from backend.models import APPLICATION_STATUSES, Application, ChecklistItem, StatusHistory, User
 
 SEED_LOCK_KEY = 225_011
 
@@ -57,6 +57,14 @@ DEMO_PRIORITIES = {
     "Marigold Mobility": "Backup",
 }
 
+DEMO_CHECKLISTS = {
+    ("ava.demo@example.com", "Kestrel Robotics"): [("CV", True), ("Cover letter", False), ("Transcript", False)],
+    ("ava.demo@example.com", "Bluepeak Labs"): [("CV", True), ("SQL portfolio", False)],
+    ("ava.demo@example.com", "Tidewater Freight"): [("CV", True), ("Cover letter", True), ("References", False)],
+    ("ava.demo@example.com", "Fernhill Energy"): [("CV", True), ("Cover letter", True), ("Transcript", True)],
+    ("ben.demo@example.com", "Granitegate Security"): [("CV", True), ("Cover letter", False)],
+}
+
 
 def seed(session, password, reset=False):
     if not password or len(password) < 8:
@@ -93,6 +101,10 @@ def seed(session, password, reset=False):
                     deadline=anchor.date() + timedelta(days=offset),
                     created_at=history[0].changed_at, updated_at=history[-1].changed_at,
                     status=history[-1].to_status, history=history,
+                    checklist=[
+                        ChecklistItem(label=label, done=done, created_at=history[0].changed_at)
+                        for label, done in DEMO_CHECKLISTS.get((email, company), [])
+                    ],
                 ))
                 counts[history[-1].to_status] += 1
 

@@ -4,7 +4,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from backend.routers import applications, auth
+from backend.routers import applications, auth, checklist
 from backend.services.errors import ServiceError
 
 FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
@@ -13,6 +13,7 @@ INDEX_FILE = FRONTEND_DIR / "index.html"
 app = FastAPI(title="Internship Application Tracker", version="1.0.0")
 app.include_router(auth.router)
 app.include_router(applications.router)
+app.include_router(checklist.router)
 
 
 @app.exception_handler(ServiceError)

@@ -589,3 +589,95 @@ def test_next_move_falls_back_when_package_is_missing(monkeypatch):
 
     assert advice.source == "rules"
     assert advice.text.startswith("The deadline is in 9 days.")
+
+
+def test_checklist_items_can_be_added_toggled_renamed_and_removed(client, register_and_login):
+    headers = register_and_login("ava.demo@example.com")
+    application = create_application(client, headers)
+    base = f"/api/applications/{application['id']}/checklist"
+
+    cv = client.post(base, json={"label": "  CV  "}, headers=headers)
+    letter = client.post(base, json={"label": "Cover letter"}, headers=headers)
+    toggled = client.patch(f"{base}/{cv.json()['id']}", json={"done": True}, headers=headers)
+    renamed = client.patch(f"{base}/{letter.json()['id']}", json={"label": "Motivation letter"}, headers=headers)
+    removed = client.delete(f"{base}/{cv.json()['id']}", headers=headers)
+    listed = client.get(base, headers=headers)
+
+    assert cv.status_code == 201
+    assert cv.json()["label"] == "CV"
+    assert cv.json()["done"] is False
+    assert toggled.json()["done"] is True
+    assert renamed.json()["label"] == "Motivation letter"
+    assert removed.status_code == 204
+    assert [(item["label"], item["done"]) for item in listed.json()] == [("Motivation letter", False)]
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [{"label": ""}, {"label": "   "}, {"label": "x" * 81}, {"label": "CV", "done": True}, {}],
+)
+def test_checklist_rejects_invalid_new_items(client, register_and_login, payload):
+    headers = register_and_login("ava.demo@example.com")
+    application = create_application(client, headers)
+
+    response = client.post(f"/api/applications/{application['id']}/checklist", json=payload, headers=headers)
+
+    assert response.status_code == 422
+
+
+def test_checklist_update_rejects_null_and_non_boolean_done(client, register_and_login):
+    headers = register_and_login("ava.demo@example.com")
+    application = create_application(client, headers)
+    base = f"/api/applications/{application['id']}/checklist"
+    item = client.post(base, json={"label": "CV"}, headers=headers).json()
+
+    for payload in ({"done": None}, {"label": None}, {"done": "yes"}, {"done": 1}):
+        response = client.patch(f"{base}/{item['id']}", json=payload, headers=headers)
+        assert response.status_code == 422, payload
+
+
+def test_checklist_rejects_duplicates_and_caps_items(client, register_and_login):
+    headers = register_and_login("ava.demo@example.com")
+    application = create_application(client, headers)
+    base = f"/api/applications/{application['id']}/checklist"
+    first = client.post(base, json={"label": "CV"}, headers=headers).json()
+    second = client.post(base, json={"label": "Transcript"}, headers=headers).json()
+
+    duplicate = client.post(base, json={"label": "cv"}, headers=headers)
+    renamed_to_duplicate = client.patch(f"{base}/{second['id']}", json={"label": "CV "}, headers=headers)
+    same_name = client.patch(f"{base}/{first['id']}", json={"label": "Cv"}, headers=headers)
+    for index in range(18):
+        assert client.post(base, json={"label": f"Task {index}"}, headers=headers).status_code == 201
+    over_limit = client.post(base, json={"label": "One more"}, headers=headers)
+
+    assert duplicate.status_code == 409
+    assert renamed_to_duplicate.status_code == 409
+    assert same_name.status_code == 200
+    assert over_limit.status_code == 409
+    assert over_limit.json() == {"detail": "A checklist can hold up to 20 items."}
+    assert len(client.get(base, headers=headers).json()) == 20
+
+
+def test_checklist_is_private_to_the_owner(client, register_and_login):
+    owner = register_and_login("ava.demo@example.com")
+    intruder = register_and_login("ben.demo@example.com")
+    application = create_application(client, owner)
+    other_application = create_application(client, intruder)
+    base = f"/api/applications/{application['id']}/checklist"
+    item = client.post(base, json={"label": "CV"}, headers=owner).json()
+    foreign_path = f"/api/applications/{other_application['id']}/checklist/{item['id']}"
+
+    attempts = [
+        client.get(base, headers=intruder),
+        client.post(base, json={"label": "Hijack"}, headers=intruder),
+        client.patch(f"{base}/{item['id']}", json={"done": True}, headers=intruder),
+        client.delete(f"{base}/{item['id']}", headers=intruder),
+        client.patch(foreign_path, json={"done": True}, headers=intruder),
+        client.delete(foreign_path, headers=intruder),
+    ]
+
+    assert [response.status_code for response in attempts] == [404] * 6
+    assert client.get(base).status_code == 401
+    assert client.get(base, headers=owner).json() == [item]
+    missing = client.patch(f"{base}/999999", json={"done": True}, headers=owner)
+    assert missing.json() == {"detail": "Checklist item not found."}

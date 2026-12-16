@@ -45,6 +45,7 @@ CSS 225 Web Programming Fundamentals, final project, topic 11.
 - Status filter executed in PostgreSQL (`GET /api/applications?status=Interview`).
 - Search by company or position and sort by deadline, priority, last update or company name, also in PostgreSQL.
 - A Dream, Target or Backup priority on every application.
+- A documents checklist per application (CV, cover letter, transcript or any custom task) with progress, quick-add suggestions and up to 20 items.
 - Dashboard: count per status, applications due in the next 14 days, overdue planned applications.
 - Details panel with only the allowed next actions and a timeline of status changes.
 - Visible loading, success, empty and error states.
@@ -251,6 +252,10 @@ All bodies are JSON. `204` responses have no body. Errors follow the FastAPI sha
 | `PATCH /api/applications/{id}/status` | yes | `status` | `200` application | `401`, `404`, `409`, `422` |
 | `GET /api/applications/{id}/history` | yes | | `200` list, oldest first | `401`, `404` |
 | `POST /api/applications/{id}/next-move` | yes | | `200` `{advice, source}` | `401`, `404` |
+| `GET /api/applications/{id}/checklist` | yes | | `200` list, oldest first | `401`, `404` |
+| `POST /api/applications/{id}/checklist` | yes | `label` (1 to 80 characters) | `201` item, `done` false | `401`, `404`, `409` duplicate label or more than 20 items, `422` |
+| `PATCH /api/applications/{id}/checklist/{item_id}` | yes | any of `label`, `done` (true or false) | `200` item | `401`, `404`, `409` duplicate label, `422` |
+| `DELETE /api/applications/{id}/checklist/{item_id}` | yes | | `204` | `401`, `404` |
 
 Field rules: email is valid, at most 254 characters, stored trimmed and lowercased; password 8 to 128 characters; company and position 1 to 120 characters after trimming; deadline is an ISO date `YYYY-MM-DD`; notes at most 2000 characters, default empty. Request bodies reject unknown fields, so sending `status` to the edit endpoint or a `user_id` anywhere returns `422`.
 
@@ -302,12 +307,13 @@ Rules and terms:
 
 ## Data model
 
-Three tables. Full column and constraint reference: [`docs/ERD.md`](docs/ERD.md).
+Four tables. Full column and constraint reference: [`docs/ERD.md`](docs/ERD.md).
 
 ```mermaid
 erDiagram
     USERS ||--o{ APPLICATIONS : owns
     APPLICATIONS ||--|{ STATUS_HISTORY : records
+    APPLICATIONS ||--o{ CHECKLIST_ITEMS : needs
 
     USERS {
         int id PK
@@ -333,6 +339,13 @@ erDiagram
         varchar from_status "NULL only for the creation entry"
         varchar to_status "CHECK one of seven"
         timestamptz changed_at
+    }
+    CHECKLIST_ITEMS {
+        int id PK
+        int application_id FK "applications.id, ON DELETE CASCADE"
+        varchar label "1 to 80, not blank, unique per application ignoring case"
+        boolean done "default false"
+        timestamptz created_at
     }
 ```
 
@@ -395,7 +408,7 @@ python -m pytest -q                       # all tests on the test database
 python -m pytest tests/test_database.py -q  # database tests only
 ```
 
-The current version passed 104 automated tests on PostgreSQL 17 (90 API and 14 database tests). The reference demo preserved an application and its history through a local server restart. In that demo, Next Move returned `source: "claude"` with fictional data and `source: "rules"` with the provider disabled.
+The current version passed 114 automated tests on PostgreSQL 17 (99 API and 15 database tests). The reference demo preserved an application and its history through a local server restart. In that demo, Next Move returned `source: "claude"` with fictional data and `source: "rules"` with the provider disabled.
 
 Run the suite with `python -m pytest` so the repository root is on the import path.
 

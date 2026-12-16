@@ -358,7 +358,106 @@ export function detailsView(application, history, handlers, options = {}) {
     el("button", { type: "button", className: "button button-danger-ghost", text: "Delete", onclick: (event) => handlers.onDelete(event.currentTarget) }),
   ]);
 
-  return [head, routeView(application.status, history, options.previousStatus), facts, nextStep, notes, nextMove, historySection, tools];
+  return [
+    head,
+    routeView(application.status, history, options.previousStatus),
+    facts,
+    nextStep,
+    notes,
+    checklistSection(options.checklist || [], handlers),
+    nextMove,
+    historySection,
+    tools,
+  ];
+}
+
+const SUGGESTED_DOCUMENTS = ["CV", "Cover letter", "Transcript", "Portfolio", "References"];
+
+export function checklistSection(items, handlers, message = "") {
+  const doneCount = items.filter((item) => item.done).length;
+  const progress = items.length
+    ? el("div", { className: "checklist-progress" }, [
+        el("p", { className: "checklist-count", text: `${doneCount} of ${items.length} ready` }),
+        el("span", { className: "checklist-meter", "aria-hidden": "true" }, [
+          el("span", { className: "checklist-meter-fill", style: `width: ${Math.round((doneCount / items.length) * 100)}%` }),
+        ]),
+      ])
+    : el("p", { className: "muted", text: "Track what this application needs: a CV, a cover letter, a transcript or anything else." });
+
+  const list = items.length
+    ? el(
+        "ul",
+        { className: "checklist", role: "list" },
+        items.map((item) =>
+          el("li", { className: `check-item${item.done ? " is-done" : ""}` }, [
+            el("input", {
+              type: "checkbox",
+              id: `check-${item.id}`,
+              checked: item.done,
+              onchange: (event) => handlers.onChecklistToggle(item, event.currentTarget),
+            }),
+            el("label", { for: `check-${item.id}`, text: item.label }),
+            el("button", {
+              type: "button",
+              className: "check-remove",
+              "aria-label": `Remove ${item.label}`,
+              text: "×",
+              onclick: (event) => handlers.onChecklistRemove(item, event.currentTarget),
+            }),
+          ]),
+        ),
+      )
+    : null;
+
+  const input = el("input", {
+    id: "checklist-input",
+    type: "text",
+    maxlength: "80",
+    autocomplete: "off",
+    placeholder: "Add a document or task",
+  });
+  const form = el(
+    "form",
+    {
+      className: "checklist-form",
+      novalidate: true,
+      onsubmit: (event) => {
+        event.preventDefault();
+        handlers.onChecklistAdd(input.value, input);
+      },
+    },
+    [
+      el("label", { for: "checklist-input", className: "visually-hidden", text: "New checklist item" }),
+      input,
+      el("button", { type: "submit", className: "button button-ghost button-small", text: "Add" }),
+    ],
+  );
+
+  const present = new Set(items.map((item) => item.label.toLowerCase()));
+  const missing = SUGGESTED_DOCUMENTS.filter((label) => !present.has(label.toLowerCase()));
+  const suggestions = missing.length
+    ? el("div", { className: "chip-row" }, [
+        el("span", { className: "chip-row-label", text: "Quick add" }),
+        ...missing.map((label) =>
+          el("button", {
+            type: "button",
+            className: "chip",
+            "aria-label": `Add ${label}`,
+            text: `+ ${label}`,
+            onclick: () => handlers.onChecklistAdd(label, input),
+          }),
+        ),
+      ])
+    : null;
+
+  return el("section", { className: "file-section", id: "checklist-section", "aria-labelledby": "checklist-title" }, [
+    el("h3", { id: "checklist-title", text: "Documents" }),
+    progress,
+    list,
+    form,
+    suggestions,
+    el("p", { className: "inline-alert", id: "checklist-feedback", role: "alert", hidden: !message, text: message }),
+  ]);
 }
 
 export function adviceView(result) {
