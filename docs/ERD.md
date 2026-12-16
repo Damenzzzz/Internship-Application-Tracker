@@ -4,6 +4,7 @@
 erDiagram
     users ||--o{ applications : owns
     applications ||--|{ status_history : records
+    applications ||--o{ checklist_items : needs
     users {
         integer id PK
         varchar email UK
@@ -28,6 +29,13 @@ erDiagram
         varchar from_status
         varchar to_status
         timestamptz changed_at
+    }
+    checklist_items {
+        integer id PK
+        integer application_id FK
+        varchar label
+        boolean done
+        timestamptz created_at
     }
 ```
 
@@ -67,6 +75,18 @@ All columns are `NOT NULL` except `status_history.from_status`. PostgreSQL gener
 | to_status | varchar(20) | Allowed status, different from any non-null from_status |
 | changed_at | timestamptz | Server default `now()` |
 
+## checklist_items
+
+Added by migration `0003`. One row per document or task an application needs.
+
+| Column | PostgreSQL type | Rules |
+|---|---|---|
+| id | integer | Primary key |
+| application_id | integer | References applications.id ON DELETE CASCADE |
+| label | varchar(80) | `char_length(btrim(label)) > 0`; the service rejects a second label that differs only in case and caps a list at 20 items while holding the application row lock |
+| done | boolean | Server default `false` |
+| created_at | timestamptz | Server default `now()` |
+
 ## Constraints and indexes
 
 | Name | Purpose |
@@ -89,6 +109,10 @@ All columns are `NOT NULL` except `status_history.from_status`. PostgreSQL gener
 | ck_status_history_to_status | Rejects invalid destination values |
 | ck_status_history_status_changed | Requires a change when a previous status is present |
 | ix_status_history_application_id_changed_at | Supports timeline reads by (application_id, changed_at) |
+| pk_checklist_items | Identifies a checklist item |
+| fk_checklist_items_application_id_applications | Requires an existing application and cascades its deletion |
+| ck_checklist_items_label_nonblank | Rejects empty or space-only labels |
+| ix_checklist_items_application_id | Supports reading one application's checklist |
 
 ## Status changes and ownership
 

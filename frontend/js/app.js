@@ -3,6 +3,7 @@ import { emailFromToken, hasSession, signIn, signOut, validateCredentials } from
 import { daysUntil, formatToday, parseIsoDate } from "./dates.js";
 import {
   adviceView,
+  checklistSection,
   detailsSkeleton,
   detailsView,
   el,
@@ -94,6 +95,7 @@ function emptyState() {
     selectedId: null,
     selected: null,
     history: [],
+    checklist: [],
     detailsTrigger: null,
     formMode: "create",
     busy: false,
@@ -581,6 +583,7 @@ function closeDetails({ restore = true } = {}) {
   state.selectedId = null;
   state.selected = null;
   state.history = [];
+  state.checklist = [];
   els.details.replaceChildren();
   els.details.hidden = true;
   els.detailsPlaceholder.hidden = false;
@@ -605,11 +608,16 @@ const detailHandlers = {
   onStatus: (status, button) => changeStatus(status, button),
   onNextMove: (button, output) => suggestNextMove(button, output),
   onEdit: (button) => openForm("edit", button),
+  onChecklistAdd: (label, input) => addChecklistItem(label, input),
+  onChecklistToggle: (item, checkbox) => toggleChecklistItem(item, checkbox),
+  onChecklistRemove: (item, button) => removeChecklistItem(item, button),
   onDelete: (button) => openDeleteDialog(button),
 };
 
 function renderDetails(options = {}) {
-  els.details.replaceChildren(...detailsView(state.selected, state.history, detailHandlers, options));
+  els.details.replaceChildren(
+    ...detailsView(state.selected, state.history, detailHandlers, { ...options, checklist: state.checklist }),
+  );
   if (options.previousStatus && options.previousStatus !== state.selected.status) {
     els.details.querySelector(".stamp-large")?.classList.add("stamp-pressed");
   }
@@ -636,12 +644,17 @@ async function openDetails(id, trigger, options = {}) {
   }
   els.details.setAttribute("aria-busy", "true");
   try {
-    const [application, history] = await Promise.all([api.getApplication(id), api.getHistory(id)]);
+    const [application, history, checklist] = await Promise.all([
+      api.getApplication(id),
+      api.getHistory(id),
+      api.listChecklist(id),
+    ]);
     if (isStale(generation) || ticket !== state.detailsTicket) {
       return;
     }
     state.selected = application;
     state.history = asArray(history);
+    state.checklist = asArray(checklist);
     renderDetails({ statusMessage: options.statusMessage });
     if (trigger) {
       focusDetailsHeading();
@@ -766,6 +779,118 @@ async function suggestNextMove(button, output) {
       button.disabled = false;
     }
     output.removeAttribute("aria-busy");
+  }
+}
+
+function replaceChecklist(message = "") {
+  const section = els.details.querySelector("#checklist-section");
+  if (section) {
+    section.replaceWith(checklistSection(state.checklist, detailHandlers, message));
+  }
+}
+
+function checklistContext() {
+  const application = state.selected;
+  return application ? { application, generation: sessionGeneration, ticket: state.detailsTicket } : null;
+}
+
+function checklistStale(context) {
+  return isStale(context.generation) || context.ticket !== state.detailsTicket;
+}
+
+async function recoverChecklist(context, error, draft = "") {
+  if (checklistStale(context) || error.sessionEnded) {
+    return;
+  }
+  if (error.status === 404 && error.message === NOT_FOUND_MESSAGE) {
+    handleMissing();
+    return;
+  }
+  if (error.status === 404) {
+    state.checklist = asArray(await api.listChecklist(context.application.id).catch(() => state.checklist));
+  }
+  replaceChecklist(error.message);
+  const input = byId("checklist-input");
+  if (input) {
+    input.value = draft;
+    input.focus();
+  }
+}
+
+async function addChecklistItem(label, input) {
+  const context = checklistContext();
+  if (!context) {
+    return;
+  }
+  const text = String(label || "").trim();
+  if (!text || text.length > 80) {
+    replaceChecklist(text ? "Keep each item to 80 characters or fewer." : "Type what you need to prepare, then choose Add.");
+    const field = byId("checklist-input");
+    field.value = text;
+    field.focus();
+    return;
+  }
+  input.disabled = true;
+  try {
+    const item = await api.addChecklistItem(context.application.id, text);
+    if (checklistStale(context)) {
+      return;
+    }
+    const typed = byId("checklist-input")?.value || "";
+    state.checklist = [...state.checklist, item];
+    replaceChecklist();
+    const field = byId("checklist-input");
+    if (field) {
+      field.value = typed.trim() === text ? "" : typed;
+      field.focus();
+    }
+  } catch (error) {
+    await recoverChecklist(context, error, input.value === text ? text : input.value);
+  } finally {
+    input.disabled = false;
+  }
+}
+
+async function toggleChecklistItem(item, checkbox) {
+  const context = checklistContext();
+  if (!context) {
+    return;
+  }
+  const done = checkbox.checked;
+  checkbox.disabled = true;
+  try {
+    const updated = await api.updateChecklistItem(context.application.id, item.id, { done });
+    if (checklistStale(context)) {
+      return;
+    }
+    state.checklist = state.checklist.map((entry) => (entry.id === updated.id ? updated : entry));
+    replaceChecklist();
+    byId(`check-${updated.id}`)?.focus();
+  } catch (error) {
+    checkbox.checked = !done;
+    checkbox.disabled = false;
+    await recoverChecklist(context, error);
+  }
+}
+
+async function removeChecklistItem(item, button) {
+  const context = checklistContext();
+  if (!context) {
+    return;
+  }
+  button.disabled = true;
+  try {
+    await api.deleteChecklistItem(context.application.id, item.id);
+    if (checklistStale(context)) {
+      return;
+    }
+    state.checklist = state.checklist.filter((entry) => entry.id !== item.id);
+    replaceChecklist();
+    byId("checklist-input")?.focus();
+    toast(`Removed “${item.label}”.`);
+  } catch (error) {
+    button.disabled = false;
+    await recoverChecklist(context, error);
   }
 }
 
