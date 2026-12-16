@@ -18,6 +18,7 @@ erDiagram
         date deadline
         text notes
         varchar status
+        varchar priority
         timestamptz created_at
         timestamptz updated_at
     }
@@ -52,6 +53,7 @@ All columns are `NOT NULL` except `status_history.from_status`. PostgreSQL gener
 | deadline | date | Required calendar date |
 | notes | text | ORM and server default `''`, `char_length(notes) <= 2000` |
 | status | varchar(20) | Allowed status, server default `Planned` |
+| priority | varchar(10) | `Dream`, `Target` or `Backup`, server default `Target` (migration `0002`) |
 | created_at | timestamptz | Server default `now()` |
 | updated_at | timestamptz | Server default `now()`, SQLAlchemy sets `now()` on update unless supplied |
 
@@ -78,6 +80,7 @@ All columns are `NOT NULL` except `status_history.from_status`. PostgreSQL gener
 | ck_applications_position_nonblank | Rejects empty or space-only positions |
 | ck_applications_notes_length | Caps notes at 2,000 characters |
 | ck_applications_status | Restricts current status to the seven allowed values |
+| ck_applications_priority | Restricts priority to Dream, Target or Backup |
 | ix_applications_user_id_status | Supports filtering by (user_id, status) |
 | ix_applications_user_id_deadline | Supports listing by (user_id, deadline) |
 | pk_status_history | Identifies an event and breaks timestamp ties |

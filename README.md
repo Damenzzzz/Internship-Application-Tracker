@@ -43,6 +43,8 @@ CSS 225 Web Programming Fundamentals, final project, topic 11.
 - Private CRUD for applications: company, position, deadline and notes.
 - Seven statuses with server-enforced transitions; every change, including creation, is written to `status_history`.
 - Status filter executed in PostgreSQL (`GET /api/applications?status=Interview`).
+- Search by company or position and sort by deadline, priority, last update or company name, also in PostgreSQL.
+- A Dream, Target or Backup priority on every application.
 - Dashboard: count per status, applications due in the next 14 days, overdue planned applications.
 - Details panel with only the allowed next actions and a timeline of status changes.
 - Visible loading, success, empty and error states.
@@ -241,10 +243,10 @@ All bodies are JSON. `204` responses have no body. Errors follow the FastAPI sha
 |---|---|---|---|---|
 | `POST /api/auth/register` | no | `email`, `password` | `201` `{id, email}` | `409` email taken, `422` |
 | `POST /api/auth/login` | no | `email`, `password` | `200` `{access_token, token_type: "bearer"}` | `401`, `422` |
-| `GET /api/applications` | yes | optional `?status=` | `200` list, ordered by deadline | `401`, `422` unknown status |
-| `POST /api/applications` | yes | `company`, `position`, `deadline`, `notes` | `201` application, status `Planned` | `401`, `422` |
+| `GET /api/applications` | yes | optional `?status=`, `?q=` (up to 120 characters, matches company or position), `?sort=deadline\|priority\|updated\|company` | `200` list, ordered by deadline unless `sort` is given | `401`, `422` unknown status or sort |
+| `POST /api/applications` | yes | `company`, `position`, `deadline`, `notes`, `priority` (default `Target`) | `201` application, status `Planned` | `401`, `422` |
 | `GET /api/applications/{id}` | yes | | `200` application | `401`, `404` |
-| `PATCH /api/applications/{id}` | yes | any of `company`, `position`, `deadline`, `notes` | `200` application | `401`, `404`, `422` |
+| `PATCH /api/applications/{id}` | yes | any of `company`, `position`, `deadline`, `notes`, `priority` | `200` application | `401`, `404`, `422` |
 | `DELETE /api/applications/{id}` | yes | | `204` | `401`, `404` |
 | `PATCH /api/applications/{id}/status` | yes | `status` | `200` application | `401`, `404`, `409`, `422` |
 | `GET /api/applications/{id}/history` | yes | | `200` list, oldest first | `401`, `404` |
@@ -321,6 +323,7 @@ erDiagram
         date deadline
         text notes "max 2000, default empty"
         varchar status "CHECK one of seven, default Planned"
+        varchar priority "CHECK Dream, Target or Backup, default Target"
         timestamptz created_at
         timestamptz updated_at
     }
@@ -337,7 +340,7 @@ erDiagram
 - `status` is a `VARCHAR(20)` with a `CHECK` constraint rather than a PostgreSQL `ENUM`: equally strict, and easier to change in a migration.
 - `status_history` also checks `from_status IS NULL OR from_status <> to_status`.
 - Indexes: `(user_id, status)` for the filter, `(user_id, deadline)` for the ordered list, `(application_id, changed_at)` for the timeline.
-- Constraint names follow a fixed naming convention, so migrations are stable. The schema is created only by Alembic (`alembic/versions/0001_initial_schema.py`), never by `create_all()`.
+- Constraint names follow a fixed naming convention, so migrations are stable. The schema is created only by Alembic migrations in `alembic/versions/`, never by `create_all()`.
 
 ## Ownership and transactions
 
@@ -392,7 +395,7 @@ python -m pytest -q                       # all tests on the test database
 python -m pytest tests/test_database.py -q  # database tests only
 ```
 
-The three-branch integration passed 100 automated tests on PostgreSQL 17 (87 API and 13 database tests). The reference demo preserved an application and its history through a local server restart. In that demo, Next Move returned `source: "claude"` with fictional data and `source: "rules"` with the provider disabled.
+The current version passed 104 automated tests on PostgreSQL 17 (90 API and 14 database tests). The reference demo preserved an application and its history through a local server restart. In that demo, Next Move returned `source: "claude"` with fictional data and `source: "rules"` with the provider disabled.
 
 Run the suite with `python -m pytest` so the repository root is on the import path.
 

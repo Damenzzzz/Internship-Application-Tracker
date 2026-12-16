@@ -8,6 +8,7 @@ import {
   el,
   emptyFilter,
   emptyFolder,
+  emptySearch,
   folderCard,
   ledgerBar,
   ledgerFigures,
@@ -45,6 +46,8 @@ const els = {
   drawerTitle: byId("drawer-title"),
   drawerCount: byId("drawer-count"),
   listRegion: byId("list-region"),
+  searchInput: byId("search-input"),
+  sortSelect: byId("sort-select"),
   detailsPanel: byId("details-panel"),
   detailsPlaceholder: byId("details-placeholder"),
   details: byId("details"),
@@ -69,15 +72,20 @@ const els = {
 const wideScreen = window.matchMedia("(min-width: 960px)");
 const dialogReturns = new WeakMap();
 const TOAST_MS = 4000;
+const SEARCH_DELAY_MS = 250;
+const PRIORITIES = ["Dream", "Target", "Backup"];
 
 let sessionGeneration = 0;
 let state = emptyState();
 let bannerRetry = null;
+let searchTimer = 0;
 
 function emptyState() {
   return {
     email: null,
     filter: "All",
+    query: "",
+    sort: "deadline",
     all: [],
     visible: [],
     loaded: false,
@@ -98,17 +106,6 @@ function asArray(value) {
 
 function isStale(generation) {
   return generation !== sessionGeneration;
-}
-
-function sortApplications(list) {
-  return [...list].sort((first, second) => {
-    const firstDate = parseIsoDate(first.deadline) ?? Number.MAX_SAFE_INTEGER;
-    const secondDate = parseIsoDate(second.deadline) ?? Number.MAX_SAFE_INTEGER;
-    if (firstDate !== secondDate) {
-      return firstDate - secondDate;
-    }
-    return String(first.company).localeCompare(String(second.company), "en", { sensitivity: "base" });
-  });
 }
 
 function toast(message, tone = "success") {
@@ -281,6 +278,9 @@ function resetEverything() {
   els.dueSoon.textContent = "0";
   els.overdue.textContent = "0";
   els.sessionEmail.textContent = "";
+  window.clearTimeout(searchTimer);
+  els.searchInput.value = "";
+  els.sortSelect.value = "deadline";
   els.details.replaceChildren();
   els.details.hidden = true;
   els.detailsPlaceholder.hidden = false;
@@ -452,6 +452,30 @@ function setFilter(value) {
   loadApplications({ skeleton: true });
 }
 
+function scheduleSearch() {
+  window.clearTimeout(searchTimer);
+  searchTimer = window.setTimeout(() => {
+    const query = els.searchInput.value.trim();
+    if (query !== state.query) {
+      state.query = query;
+      loadApplications();
+    }
+  }, SEARCH_DELAY_MS);
+}
+
+function clearSearch() {
+  window.clearTimeout(searchTimer);
+  els.searchInput.value = "";
+  state.query = "";
+  loadApplications({ skeleton: true });
+  els.searchInput.focus();
+}
+
+function setSort(value) {
+  state.sort = value;
+  loadApplications();
+}
+
 function renderList() {
   const filterName = state.filter === "All" ? "All applications" : `${state.filter} applications`;
   els.drawerTitle.textContent = filterName;
@@ -459,11 +483,15 @@ function renderList() {
   els.drawerCount.textContent = `${count} ${count === 1 ? "file" : "files"}`;
 
   if (!count) {
-    els.listRegion.replaceChildren(
-      state.filter === "All"
-        ? emptyFolder({ onCreate: (event) => openForm("create", event.currentTarget) })
-        : emptyFilter(state.filter, { onShowAll: () => setFilter("All") }),
-    );
+    let empty;
+    if (state.query) {
+      empty = emptySearch(state.query, { onClear: clearSearch });
+    } else if (state.filter === "All") {
+      empty = emptyFolder({ onCreate: (event) => openForm("create", event.currentTarget) });
+    } else {
+      empty = emptyFilter(state.filter, { onShowAll: () => setFilter("All") });
+    }
+    els.listRegion.replaceChildren(empty);
     return;
   }
   const list = el(
@@ -478,6 +506,8 @@ async function loadApplications({ skeleton = false } = {}) {
   const generation = sessionGeneration;
   const ticket = ++state.listTicket;
   const filter = state.filter;
+  const query = state.query;
+  const sort = state.sort;
   hideBanner();
   els.listRegion.setAttribute("aria-busy", "true");
   if (skeleton || !state.loaded) {
@@ -487,15 +517,18 @@ async function loadApplications({ skeleton = false } = {}) {
     els.listRegion.classList.add("is-refreshing");
   }
   try {
-    const [all, visible] =
-      filter === "All"
-        ? await api.listApplications().then((list) => [list, list])
-        : await Promise.all([api.listApplications(), api.listApplications(filter)]);
+    const narrowed = filter !== "All" || Boolean(query);
+    const [all, visible] = narrowed
+      ? await Promise.all([
+          api.listApplications(),
+          api.listApplications({ status: filter === "All" ? null : filter, query, sort }),
+        ])
+      : await api.listApplications({ sort }).then((list) => [list, list]);
     if (isStale(generation) || ticket !== state.listTicket) {
       return;
     }
     state.all = asArray(all);
-    state.visible = sortApplications(asArray(visible));
+    state.visible = asArray(visible);
     state.loaded = true;
     renderLedger();
     renderList();
@@ -760,6 +793,7 @@ function openForm(mode, trigger) {
     fieldFor(form, "deadline").value = state.selected.deadline;
     fieldFor(form, "notes").value = state.selected.notes || "";
   }
+  fieldFor(form, "priority").value = editing && PRIORITIES.includes(state.selected.priority) ? state.selected.priority : "Target";
   updateNotesCount();
   openDialog(els.formDialog, trigger);
   fieldFor(form, "company").focus();
@@ -772,6 +806,7 @@ function readApplicationForm() {
     position: fieldFor(form, "position").value.trim(),
     deadline: fieldFor(form, "deadline").value,
     notes: fieldFor(form, "notes").value.trim(),
+    priority: fieldFor(form, "priority").value,
   };
   const errors = {};
   if (!values.company) {
@@ -788,6 +823,9 @@ function readApplicationForm() {
     errors.deadline = "Choose the application deadline.";
   } else if (parseIsoDate(values.deadline) === null) {
     errors.deadline = "Enter a real date.";
+  }
+  if (!PRIORITIES.includes(values.priority)) {
+    errors.priority = "Choose Dream, Target or Backup.";
   }
   if (values.notes.length > 2000) {
     errors.notes = "Notes can be up to 2000 characters.";
@@ -829,6 +867,11 @@ async function handleApplicationSubmit(event) {
         dialogReturns.delete(els.formDialog);
         els.formDialog.close();
         toast("Application added.");
+        if (state.query) {
+          window.clearTimeout(searchTimer);
+          els.searchInput.value = "";
+          state.query = "";
+        }
         if (state.filter !== "All" && state.filter !== created.status) {
           state.filter = "All";
           renderFilters();
@@ -953,6 +996,14 @@ function wireEvents() {
       setFilter(button.dataset.filter);
     }
   });
+  els.searchInput.addEventListener("input", scheduleSearch);
+  els.searchInput.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && els.searchInput.value) {
+      event.preventDefault();
+      clearSearch();
+    }
+  });
+  els.sortSelect.addEventListener("change", () => setSort(els.sortSelect.value));
   els.listRegion.addEventListener("click", (event) => {
     const card = event.target.closest(".folder[data-id]");
     if (card) {

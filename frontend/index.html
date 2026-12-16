@@ -137,6 +137,21 @@
             <h2 id="drawer-title" class="section-title" tabindex="-1">All applications</h2>
             <p id="drawer-count" class="drawer-count"></p>
           </div>
+          <div class="drawer-tools" role="search">
+            <div class="tool tool-search">
+              <label for="search-input" class="visually-hidden">Search by company or position</label>
+              <input id="search-input" type="search" maxlength="120" autocomplete="off" placeholder="Search company or role">
+            </div>
+            <div class="tool tool-sort">
+              <label for="sort-select">Sort</label>
+              <select id="sort-select">
+                <option value="deadline">Deadline</option>
+                <option value="priority">Priority</option>
+                <option value="updated">Recently updated</option>
+                <option value="company">Company A–Z</option>
+              </select>
+            </div>
+          </div>
           <div id="list-region" class="list-region"></div>
         </section>
 
@@ -181,6 +196,15 @@
         <label for="app-deadline">Deadline</label>
         <input id="app-deadline" name="deadline" type="date" aria-describedby="app-deadline-error" required>
         <p class="field-error" id="app-deadline-error" data-error-for="deadline"></p>
+      </div>
+      <div class="field">
+        <label for="app-priority">Priority</label>
+        <select id="app-priority" name="priority" aria-describedby="app-priority-error">
+          <option value="Dream">Dream: the role I want most</option>
+          <option value="Target" selected>Target: a realistic, good fit</option>
+          <option value="Backup">Backup: a safety option</option>
+        </select>
+        <p class="field-error" id="app-priority-error" data-error-for="priority"></p>
       </div>
       <div class="field">
         <div class="label-row">
