@@ -1,9 +1,11 @@
 import { NOT_FOUND_MESSAGE, SESSION_ENDED_MESSAGE, api, onSessionExpired } from "./api.js";
 import { emailFromToken, hasSession, signIn, signOut, validateCredentials } from "./auth.js";
-import { daysUntil, formatToday, parseIsoDate } from "./dates.js";
+import { daysUntil, formatTimestamp, formatToday, parseIsoDate, toLocalInput } from "./dates.js";
 import {
   adviceView,
+  agendaItems,
   checklistSection,
+  interviewsSection,
   detailsSkeleton,
   detailsView,
   el,
@@ -41,6 +43,14 @@ const els = {
   dueSoon: byId("due-soon"),
   overdue: byId("overdue"),
   overdueFigure: byId("overdue-figure"),
+  agendaList: byId("agenda-list"),
+  agendaEmpty: byId("agenda-empty"),
+  interviewDialog: byId("interview-dialog"),
+  interviewForm: byId("interview-form"),
+  interviewTitle: byId("interview-title"),
+  interviewIntro: byId("interview-intro"),
+  interviewSubmit: byId("interview-submit"),
+  interviewCancel: byId("interview-cancel"),
   newApplication: byId("new-application"),
   filterList: byId("filter-list"),
   legendList: byId("legend-list"),
@@ -75,6 +85,7 @@ const dialogReturns = new WeakMap();
 const TOAST_MS = 4000;
 const SEARCH_DELAY_MS = 250;
 const PRIORITIES = ["Dream", "Target", "Backup"];
+const INTERVIEW_KINDS = ["Phone screen", "Technical", "HR", "Onsite", "Final"];
 
 let sessionGeneration = 0;
 let state = emptyState();
@@ -96,6 +107,9 @@ function emptyState() {
     selected: null,
     history: [],
     checklist: [],
+    interviews: [],
+    editingInterview: null,
+    agendaTicket: 0,
     detailsTrigger: null,
     formMode: "create",
     busy: false,
@@ -216,7 +230,7 @@ function restoreFocus(dialog) {
 }
 
 function closeAllDialogs() {
-  for (const dialog of [els.detailsDialog, els.formDialog, els.deleteDialog]) {
+  for (const dialog of [els.detailsDialog, els.formDialog, els.deleteDialog, els.interviewDialog]) {
     dialogReturns.delete(dialog);
     if (dialog.open) {
       dialog.close();
@@ -277,6 +291,8 @@ function resetEverything() {
   els.ledgerFigures.replaceChildren();
   els.ledgerBar.replaceChildren();
   els.ledgerTotal.textContent = "";
+  els.agendaList.replaceChildren();
+  els.agendaEmpty.hidden = true;
   els.dueSoon.textContent = "0";
   els.overdue.textContent = "0";
   els.sessionEmail.textContent = "";
@@ -286,7 +302,7 @@ function resetEverything() {
   els.details.replaceChildren();
   els.details.hidden = true;
   els.detailsPlaceholder.hidden = false;
-  for (const form of [els.signinForm, els.registerForm, els.applicationForm]) {
+  for (const form of [els.signinForm, els.registerForm, els.applicationForm, els.interviewForm]) {
     form.reset();
     clearFormErrors(form);
   }
@@ -534,6 +550,7 @@ async function loadApplications({ skeleton = false } = {}) {
     state.loaded = true;
     renderLedger();
     renderList();
+    loadAgenda();
   } catch (error) {
     if (isStale(generation) || ticket !== state.listTicket || error.sessionEnded) {
       return;
@@ -548,6 +565,27 @@ async function loadApplications({ skeleton = false } = {}) {
       els.listRegion.removeAttribute("aria-busy");
       els.listRegion.classList.remove("is-refreshing");
     }
+  }
+}
+
+async function loadAgenda() {
+  const generation = sessionGeneration;
+  const ticket = ++state.agendaTicket;
+  try {
+    const upcoming = asArray(await api.upcomingInterviews());
+    if (isStale(generation) || ticket !== state.agendaTicket) {
+      return;
+    }
+    els.agendaList.replaceChildren(...agendaItems(upcoming));
+    els.agendaEmpty.textContent = "No interviews scheduled. Add one from a file you have applied to.";
+    els.agendaEmpty.hidden = upcoming.length > 0;
+  } catch (error) {
+    if (isStale(generation) || ticket !== state.agendaTicket || error.sessionEnded) {
+      return;
+    }
+    els.agendaList.replaceChildren();
+    els.agendaEmpty.textContent = "Upcoming interviews could not be loaded.";
+    els.agendaEmpty.hidden = false;
   }
 }
 
@@ -584,6 +622,7 @@ function closeDetails({ restore = true } = {}) {
   state.selected = null;
   state.history = [];
   state.checklist = [];
+  state.interviews = [];
   els.details.replaceChildren();
   els.details.hidden = true;
   els.detailsPlaceholder.hidden = false;
@@ -608,6 +647,9 @@ const detailHandlers = {
   onStatus: (status, button) => changeStatus(status, button),
   onNextMove: (button, output) => suggestNextMove(button, output),
   onEdit: (button) => openForm("edit", button),
+  onInterviewAdd: (button) => openInterviewForm(null, button),
+  onInterviewEdit: (interview, button) => openInterviewForm(interview, button),
+  onInterviewRemove: (interview, button) => removeInterview(interview, button),
   onChecklistAdd: (label, input) => addChecklistItem(label, input),
   onChecklistToggle: (item, checkbox) => toggleChecklistItem(item, checkbox),
   onChecklistRemove: (item, button) => removeChecklistItem(item, button),
@@ -616,7 +658,11 @@ const detailHandlers = {
 
 function renderDetails(options = {}) {
   els.details.replaceChildren(
-    ...detailsView(state.selected, state.history, detailHandlers, { ...options, checklist: state.checklist }),
+    ...detailsView(state.selected, state.history, detailHandlers, {
+      ...options,
+      checklist: state.checklist,
+      interviews: state.interviews,
+    }),
   );
   if (options.previousStatus && options.previousStatus !== state.selected.status) {
     els.details.querySelector(".stamp-large")?.classList.add("stamp-pressed");
@@ -644,10 +690,11 @@ async function openDetails(id, trigger, options = {}) {
   }
   els.details.setAttribute("aria-busy", "true");
   try {
-    const [application, history, checklist] = await Promise.all([
+    const [application, history, checklist, interviews] = await Promise.all([
       api.getApplication(id),
       api.getHistory(id),
       api.listChecklist(id),
+      api.listInterviews(id),
     ]);
     if (isStale(generation) || ticket !== state.detailsTicket) {
       return;
@@ -655,6 +702,7 @@ async function openDetails(id, trigger, options = {}) {
     state.selected = application;
     state.history = asArray(history);
     state.checklist = asArray(checklist);
+    state.interviews = asArray(interviews);
     renderDetails({ statusMessage: options.statusMessage });
     if (trigger) {
       focusDetailsHeading();
@@ -779,6 +827,168 @@ async function suggestNextMove(button, output) {
       button.disabled = false;
     }
     output.removeAttribute("aria-busy");
+  }
+}
+
+function replaceInterviews() {
+  const section = els.details.querySelector("#interviews-section");
+  if (section && state.selected) {
+    section.replaceWith(interviewsSection(state.selected, state.interviews, detailHandlers));
+  }
+}
+
+function defaultInterviewTime() {
+  const date = new Date();
+  date.setDate(date.getDate() + 1);
+  date.setHours(10, 0, 0, 0);
+  return toLocalInput(date);
+}
+
+function openInterviewForm(interview, trigger) {
+  if (!state.selected) {
+    return;
+  }
+  const form = els.interviewForm;
+  form.reset();
+  clearFormErrors(form);
+  state.editingInterview = interview;
+  els.interviewTitle.textContent = interview ? "Edit interview" : "Schedule an interview";
+  els.interviewIntro.textContent = `${state.selected.company}, ${state.selected.position}.`;
+  els.interviewSubmit.textContent = interview ? "Save changes" : "Save interview";
+  fieldFor(form, "scheduled_at").value = interview ? toLocalInput(interview.scheduled_at) : defaultInterviewTime();
+  fieldFor(form, "kind").value = interview ? interview.kind : "Technical";
+  fieldFor(form, "interviewer").value = interview?.interviewer || "";
+  fieldFor(form, "location").value = interview?.location || "";
+  fieldFor(form, "notes").value = interview?.notes || "";
+  openDialog(els.interviewDialog, trigger);
+  fieldFor(form, "scheduled_at").focus();
+}
+
+function readInterviewForm() {
+  const form = els.interviewForm;
+  const when = fieldFor(form, "scheduled_at").value;
+  const moment = when ? new Date(when) : null;
+  const values = {
+    kind: fieldFor(form, "kind").value,
+    interviewer: fieldFor(form, "interviewer").value.trim(),
+    location: fieldFor(form, "location").value.trim(),
+    notes: fieldFor(form, "notes").value.trim(),
+  };
+  const errors = {};
+  if (!when) {
+    errors.scheduled_at = "Choose the date and time of the interview.";
+  } else if (Number.isNaN(moment.getTime())) {
+    errors.scheduled_at = "Enter a real date and time.";
+  } else {
+    values.scheduled_at = moment.toISOString();
+  }
+  if (!INTERVIEW_KINDS.includes(values.kind)) {
+    errors.kind = "Choose the interview type.";
+  }
+  if (values.interviewer.length > 120) {
+    errors.interviewer = "Keep this to 120 characters or fewer.";
+  }
+  if (values.location.length > 200) {
+    errors.location = "Keep this to 200 characters or fewer.";
+  }
+  if (values.notes.length > 1000) {
+    errors.notes = "Notes can be up to 1000 characters.";
+  }
+  return { values, errors };
+}
+
+async function refreshInterviews(applicationId) {
+  const interviews = asArray(await api.listInterviews(applicationId));
+  if (state.selected && String(state.selected.id) === String(applicationId)) {
+    state.interviews = interviews;
+    replaceInterviews();
+  }
+}
+
+async function handleInterviewSubmit(event) {
+  event.preventDefault();
+  const form = els.interviewForm;
+  clearFormErrors(form);
+  const application = state.selected;
+  if (!application) {
+    els.interviewDialog.close();
+    return;
+  }
+  const { values, errors } = readInterviewForm();
+  if (Object.keys(errors).length) {
+    showFieldErrors(form, errors);
+    return;
+  }
+  const generation = sessionGeneration;
+  const editing = state.editingInterview;
+  await withBusy(els.interviewSubmit, "Saving…", async () => {
+    try {
+      if (editing) {
+        await api.updateInterview(application.id, editing.id, values);
+      } else {
+        await api.addInterview(application.id, values);
+      }
+      if (isStale(generation)) {
+        return;
+      }
+      dialogReturns.delete(els.interviewDialog);
+      els.interviewDialog.close();
+      toast(editing ? "Interview updated." : `Interview scheduled for ${formatTimestamp(values.scheduled_at)}.`);
+      await refreshInterviews(application.id).catch(() => null);
+      byId("interview-add")?.focus();
+      loadAgenda();
+    } catch (error) {
+      if (isStale(generation) || error.sessionEnded) {
+        return;
+      }
+      if (error.status === 422) {
+        showFieldErrors(form, error.fieldErrors);
+        if (!Object.keys(error.fieldErrors).length) {
+          showFormError(form, error.message);
+        }
+      } else if (error.status === 404 && error.message === NOT_FOUND_MESSAGE) {
+        els.interviewDialog.close();
+        handleMissing();
+      } else {
+        showFormError(form, error.message);
+        if (error.status === 404) {
+          refreshInterviews(application.id).catch(() => null);
+        }
+      }
+    }
+  });
+}
+
+async function removeInterview(interview, button) {
+  const application = state.selected;
+  if (!application) {
+    return;
+  }
+  if (!window.confirm(`Remove the ${interview.kind} interview on ${formatTimestamp(interview.scheduled_at)}?`)) {
+    return;
+  }
+  const generation = sessionGeneration;
+  button.disabled = true;
+  try {
+    await api.deleteInterview(application.id, interview.id);
+    if (isStale(generation)) {
+      return;
+    }
+    toast("Interview removed.");
+    await refreshInterviews(application.id).catch(() => null);
+    byId("interview-add")?.focus();
+    loadAgenda();
+  } catch (error) {
+    if (isStale(generation) || error.sessionEnded) {
+      return;
+    }
+    button.disabled = false;
+    if (error.status === 404 && error.message === NOT_FOUND_MESSAGE) {
+      handleMissing();
+      return;
+    }
+    toast(error.message, "error");
+    refreshInterviews(application.id).catch(() => null);
   }
 }
 
@@ -1149,6 +1359,15 @@ function wireEvents() {
   });
   els.formDialog.addEventListener("close", () => restoreFocus(els.formDialog));
   els.deleteDialog.addEventListener("close", () => restoreFocus(els.deleteDialog));
+  els.interviewDialog.addEventListener("close", () => restoreFocus(els.interviewDialog));
+  els.interviewCancel.addEventListener("click", () => els.interviewDialog.close());
+  els.interviewForm.addEventListener("submit", handleInterviewSubmit);
+  els.agendaList.addEventListener("click", (event) => {
+    const entry = event.target.closest("button[data-application-id]");
+    if (entry) {
+      openDetails(entry.dataset.applicationId, entry);
+    }
+  });
   els.formCancel.addEventListener("click", () => els.formDialog.close());
   els.deleteCancel.addEventListener("click", () => els.deleteDialog.close());
   els.deleteConfirm.addEventListener("click", confirmDelete);

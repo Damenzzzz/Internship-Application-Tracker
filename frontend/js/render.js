@@ -1,4 +1,4 @@
-import { dueLabel, formatDeadline, formatTimestamp } from "./dates.js";
+import { calendarParts, dueLabel, formatDeadline, formatTimestamp, relativeDay } from "./dates.js";
 import {
   NEXT_ACTIONS,
   ROUTE_STOPS,
@@ -363,12 +363,104 @@ export function detailsView(application, history, handlers, options = {}) {
     routeView(application.status, history, options.previousStatus),
     facts,
     nextStep,
+    interviewsSection(application, options.interviews || [], handlers),
     notes,
     checklistSection(options.checklist || [], handlers),
     nextMove,
     historySection,
     tools,
   ];
+}
+
+function locationNode(location) {
+  if (/^https?:\/\/\S+$/i.test(location)) {
+    return el("a", { href: location, target: "_blank", rel: "noopener noreferrer", text: location });
+  }
+  return location;
+}
+
+export function interviewsSection(application, interviews, handlers) {
+  const planned = application.status === "Planned";
+  const now = Date.now();
+  const items = interviews.map((interview) => {
+    const past = new Date(interview.scheduled_at).getTime() < now;
+    return el("li", { className: `interview${past ? " is-past" : ""}` }, [
+      el("div", { className: "interview-head" }, [
+        el("time", { className: "interview-when", datetime: interview.scheduled_at, text: formatTimestamp(interview.scheduled_at) }),
+        el("span", { className: "interview-relative", text: relativeDay(interview.scheduled_at) }),
+        el("span", { className: "interview-kind", text: interview.kind }),
+      ]),
+      interview.interviewer ? el("p", { className: "interview-line" }, [hiddenText("Interviewer: "), interview.interviewer]) : null,
+      interview.location ? el("p", { className: "interview-line interview-location" }, [hiddenText("Where: "), locationNode(interview.location)]) : null,
+      interview.notes ? el("p", { className: "interview-notes", text: interview.notes }) : null,
+      el("div", { className: "interview-actions" }, [
+        el("button", {
+          type: "button",
+          className: "button button-quiet button-small",
+          "aria-label": `Edit the ${interview.kind} interview`,
+          text: "Edit",
+          onclick: (event) => handlers.onInterviewEdit(interview, event.currentTarget),
+        }),
+        el("button", {
+          type: "button",
+          className: "button button-danger-ghost button-small",
+          "aria-label": `Remove the ${interview.kind} interview`,
+          text: "Remove",
+          onclick: (event) => handlers.onInterviewRemove(interview, event.currentTarget),
+        }),
+      ]),
+    ]);
+  });
+
+  let body;
+  if (items.length) {
+    body = el("ol", { className: "interview-list", role: "list" }, items);
+  } else if (planned) {
+    body = el("p", { className: "muted", text: "Interviews can be scheduled once you have applied." });
+  } else {
+    body = el("p", { className: "muted", text: "No interviews on file yet." });
+  }
+
+  return el("section", { className: "file-section", id: "interviews-section", "aria-labelledby": "interviews-title" }, [
+    el("h3", { id: "interviews-title", text: "Interviews" }),
+    body,
+    planned
+      ? null
+      : el("button", {
+          type: "button",
+          className: "button button-ghost button-small interview-add",
+          id: "interview-add",
+          text: "Schedule interview",
+          onclick: (event) => handlers.onInterviewAdd(event.currentTarget),
+        }),
+  ]);
+}
+
+export function agendaItems(upcoming) {
+  return upcoming.map((item) => {
+    const parts = calendarParts(item.scheduled_at);
+    return el("li", { className: "agenda-item" }, [
+      el(
+        "button",
+        {
+          type: "button",
+          className: "agenda-entry",
+          dataset: { applicationId: String(item.application_id) },
+          "aria-label": `${item.kind} interview with ${item.company}, ${formatTimestamp(item.scheduled_at)}. Open the file.`,
+        },
+        [
+          el("span", { className: "agenda-date", "aria-hidden": "true" }, [
+            el("span", { className: "agenda-day", text: parts.day }),
+            el("span", { className: "agenda-month", text: parts.month }),
+          ]),
+          el("span", { className: "agenda-text", "aria-hidden": "true" }, [
+            el("span", { className: "agenda-company", text: item.company }),
+            el("span", { className: "agenda-meta", text: `${item.kind} · ${parts.time} · ${relativeDay(item.scheduled_at)}` }),
+          ]),
+        ],
+      ),
+    ]);
+  });
 }
 
 const SUGGESTED_DOCUMENTS = ["CV", "Cover letter", "Transcript", "Portfolio", "References"];

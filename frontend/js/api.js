@@ -172,6 +172,13 @@ export const api = {
   addChecklistItem: (id, label) => request("POST", `/api/applications/${encodeURIComponent(id)}/checklist`, { label }),
   updateChecklistItem: (id, itemId, fields) =>
     request("PATCH", `/api/applications/${encodeURIComponent(id)}/checklist/${encodeURIComponent(itemId)}`, fields),
+  listInterviews: (id) => request("GET", `/api/applications/${encodeURIComponent(id)}/interviews`),
+  addInterview: (id, fields) => request("POST", `/api/applications/${encodeURIComponent(id)}/interviews`, fields),
+  updateInterview: (id, interviewId, fields) =>
+    request("PATCH", `/api/applications/${encodeURIComponent(id)}/interviews/${encodeURIComponent(interviewId)}`, fields),
+  deleteInterview: (id, interviewId) =>
+    request("DELETE", `/api/applications/${encodeURIComponent(id)}/interviews/${encodeURIComponent(interviewId)}`),
+  upcomingInterviews: () => request("GET", "/api/interviews/upcoming?limit=3"),
   deleteChecklistItem: (id, itemId) =>
     request("DELETE", `/api/applications/${encodeURIComponent(id)}/checklist/${encodeURIComponent(itemId)}`),
 };

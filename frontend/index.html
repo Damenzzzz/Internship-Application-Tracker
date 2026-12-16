@@ -120,6 +120,11 @@
             <dd id="overdue">0</dd>
           </div>
         </dl>
+        <section class="agenda" aria-labelledby="agenda-title">
+          <h3 id="agenda-title" class="agenda-title">Upcoming interviews</h3>
+          <ol id="agenda-list" class="agenda-list" role="list"></ol>
+          <p id="agenda-empty" class="agenda-empty" hidden>No interviews scheduled. Add one from a file you have applied to.</p>
+        </section>
       </section>
 
       <nav class="filters" aria-label="Filter by status">
@@ -217,6 +222,50 @@
       <div class="dialog-actions">
         <button type="button" class="button button-ghost" id="form-cancel">Cancel</button>
         <button type="submit" class="button button-primary" id="form-submit">Add application</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="interview-dialog" class="dialog" aria-labelledby="interview-title" aria-describedby="interview-intro">
+    <form id="interview-form" class="form" novalidate>
+      <h2 id="interview-title" class="dialog-title">Schedule an interview</h2>
+      <p id="interview-intro" class="dialog-intro"></p>
+      <p class="form-error" role="alert" hidden></p>
+      <div class="field">
+        <label for="interview-when">Date and time</label>
+        <input id="interview-when" name="scheduled_at" type="datetime-local" aria-describedby="interview-when-hint interview-when-error" required>
+        <p class="field-hint" id="interview-when-hint">Your local time.</p>
+        <p class="field-error" id="interview-when-error" data-error-for="scheduled_at"></p>
+      </div>
+      <div class="field">
+        <label for="interview-kind">Type</label>
+        <select id="interview-kind" name="kind" aria-describedby="interview-kind-error">
+          <option value="Phone screen">Phone screen</option>
+          <option value="Technical" selected>Technical</option>
+          <option value="HR">HR</option>
+          <option value="Onsite">Onsite</option>
+          <option value="Final">Final</option>
+        </select>
+        <p class="field-error" id="interview-kind-error" data-error-for="kind"></p>
+      </div>
+      <div class="field">
+        <label for="interview-interviewer">Interviewer <span class="optional">optional</span></label>
+        <input id="interview-interviewer" name="interviewer" type="text" maxlength="120" autocomplete="off" placeholder="Recruiter or team name" aria-describedby="interview-interviewer-error">
+        <p class="field-error" id="interview-interviewer-error" data-error-for="interviewer"></p>
+      </div>
+      <div class="field">
+        <label for="interview-location">Where <span class="optional">optional</span></label>
+        <input id="interview-location" name="location" type="text" maxlength="200" autocomplete="off" placeholder="Video link or address" aria-describedby="interview-location-error">
+        <p class="field-error" id="interview-location-error" data-error-for="location"></p>
+      </div>
+      <div class="field">
+        <label for="interview-notes">Preparation notes <span class="optional">optional</span></label>
+        <textarea id="interview-notes" name="notes" rows="3" maxlength="1000" placeholder="Topics to revise, questions to ask" aria-describedby="interview-notes-error"></textarea>
+        <p class="field-error" id="interview-notes-error" data-error-for="notes"></p>
+      </div>
+      <div class="dialog-actions">
+        <button type="button" class="button button-ghost" id="interview-cancel">Cancel</button>
+        <button type="submit" class="button button-primary" id="interview-submit">Save interview</button>
       </div>
     </form>
   </dialog>
