@@ -1883,7 +1883,7 @@ main:focus {
   }
 
   .file-number,
-  .file-company,
+  .file-title,
   .file-position {
     grid-column: 1;
   }
@@ -2497,4 +2497,70 @@ main:focus {
   .field-pair {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   }
+}
+
+.folder-tab > * {
+  grid-area: 1 / 1;
+}
+
+.folder-tab .company-logo {
+  width: 15px;
+  height: 15px;
+  border-radius: 3px;
+  object-fit: contain;
+}
+
+.folder[aria-current="true"] .folder-tab .company-logo {
+  padding: 1px;
+  background: #FFFFFF;
+  width: 17px;
+  height: 17px;
+}
+
+.folder-tab.has-logo .folder-initial {
+  visibility: hidden;
+}
+
+.file-title {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+}
+
+.file-seal {
+  display: none;
+  flex: none;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  background: #FFFFFF;
+  border: 1px solid var(--rule);
+  border-radius: 12px;
+  box-shadow: var(--shadow-paper);
+}
+
+.file-seal.has-logo {
+  display: grid;
+}
+
+.file-seal .company-logo {
+  width: 32px;
+  height: 32px;
+  object-fit: contain;
+}
+
+.website-link {
+  color: var(--cobalt);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  overflow-wrap: anywhere;
+}
+
+.website-link:hover {
+  text-decoration-thickness: 2px;
+}
+
+.muted-value {
+  color: var(--ink-soft);
 }

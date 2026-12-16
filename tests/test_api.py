@@ -3,6 +3,7 @@ import threading
 import time
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
+from email.message import Message
 
 import jwt
 import pytest
@@ -17,6 +18,7 @@ from sqlalchemy import func, select
 from backend.config import settings
 from backend.services import advice as advice_service
 from backend.services import applications as application_service
+from backend.services import logos as logo_service
 
 PASSWORD = "correct-horse-42"
 
@@ -167,8 +169,10 @@ def test_create_application_starts_planned_with_history_and_persists(client, reg
     assert created["created_at"].endswith("Z")
     assert created["priority"] == "Target"
     assert set(created) == {
-        "id", "company", "position", "deadline", "notes", "status", "priority", "created_at", "updated_at",
+        "id", "company", "position", "deadline", "notes", "status", "priority", "website",
+        "created_at", "updated_at",
     }
+    assert created["website"] == ""
     history = client.get(f"/api/applications/{created['id']}/history", headers=headers).json()
     assert [(item["from_status"], item["to_status"]) for item in history] == [(None, "Planned")]
 
@@ -258,6 +262,48 @@ def test_priority_is_validated_and_editable(client, register_and_login):
     assert cleared.status_code == 422
     assert lowered.status_code == 200
     assert lowered.json()["priority"] == "Backup"
+
+
+@pytest.mark.parametrize(("entered", "stored"), [
+    ("https://www.Stripe.com/jobs?team=data", "stripe.com"),
+    ("careers.kaspi.kz", "careers.kaspi.kz"),
+    ("http://example.org.", "example.org"),
+    ("   ", ""),
+])
+def test_website_is_stored_as_a_host(client, register_and_login, entered, stored):
+    headers = register_and_login("ava.demo@example.com")
+
+    created = create_application(client, headers, website=entered)
+
+    assert created["website"] == stored
+
+
+@pytest.mark.parametrize("entered", [
+    "not a site", "javascript:alert(1)", "ftp://example.com", "localhost", "https://", "10.0.0.1",
+    "user@example.com", "example.com:8080", "-bad-.com", "пример.рф", "x" * 256,
+])
+def test_website_rejects_anything_but_a_domain(client, register_and_login, entered):
+    headers = register_and_login("ava.demo@example.com")
+
+    response = client.post("/api/applications", json=application_payload(website=entered), headers=headers)
+
+    assert response.status_code == 422
+    assert ("body", "website") in error_fields(response)
+
+
+def test_website_can_be_changed_and_cleared(client, register_and_login):
+    headers = register_and_login("ava.demo@example.com")
+    created = create_application(client, headers, website="stripe.com")
+    path = f"/api/applications/{created['id']}"
+
+    changed = client.patch(path, json={"website": "https://www.notion.so/careers"}, headers=headers)
+    nulled = client.patch(path, json={"website": None}, headers=headers)
+    cleared = client.patch(path, json={"website": ""}, headers=headers)
+
+    assert changed.json()["website"] == "notion.so"
+    assert nulled.status_code == 422
+    assert cleared.status_code == 200
+    assert cleared.json()["website"] == ""
 
 
 def test_search_matches_company_or_position_and_escapes_wildcards(client, register_and_login):
@@ -883,3 +929,82 @@ def test_password_change_requires_current_password(client, register_and_login):
     assert changed.status_code == 204
     assert old_login.status_code == 401
     assert new_login.status_code == 200
+
+
+@pytest.fixture
+def logo_source(monkeypatch):
+    calls = []
+    logos = {"stripe.com": logo_service.Logo(content=b"\x89PNG-stripe", media_type="image/png")}
+
+    def fake_download(host):
+        calls.append(host)
+        return logos.get(host)
+
+    monkeypatch.setattr(logo_service, "download_logo", fake_download)
+    return calls
+
+
+def test_logo_is_served_with_browser_cache(client, logo_source):
+    response = client.get("/api/logos/stripe.com")
+
+    assert response.status_code == 200
+    assert response.content == b"\x89PNG-stripe"
+    assert response.headers["content-type"] == "image/png"
+    assert "max-age" in response.headers["cache-control"]
+    assert response.headers["content-security-policy"] == "default-src 'none'"
+
+
+def test_missing_or_invalid_logo_host_returns_404(client, logo_source):
+    unknown = client.get("/api/logos/bluepeak-labs.example")
+    local = client.get("/api/logos/localhost")
+    upper = client.get("/api/logos/Stripe.com")
+
+    assert [unknown.status_code, local.status_code, upper.status_code] == [404, 404, 404]
+    assert logo_source == ["bluepeak-labs.example"]
+
+
+class FakeLogoResponse:
+    def __init__(self, content, media_type):
+        self.content = content
+        self.headers = Message()
+        self.headers["Content-Type"] = media_type
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def read(self, limit):
+        return self.content[:limit]
+
+
+@pytest.mark.parametrize(("content", "media_type", "expected"), [
+    (b"icon", "image/x-icon", True),
+    (b"<svg onload=alert(1)>", "image/svg+xml", False),
+    (b"<html>", "text/html", False),
+    (b"", "image/png", False),
+    (b"x" * (logo_service.MAX_LOGO_BYTES + 1), "image/png", False),
+])
+def test_download_keeps_only_small_raster_images(monkeypatch, content, media_type, expected):
+    requested = []
+
+    def fake_urlopen(request, timeout):
+        requested.append((request.full_url, timeout))
+        return FakeLogoResponse(content, media_type)
+
+    monkeypatch.setattr(logo_service.urllib.request, "urlopen", fake_urlopen)
+
+    logo = logo_service.download_logo("stripe.com")
+
+    assert (logo is not None) is expected
+    assert requested == [("https://icons.duckduckgo.com/ip3/stripe.com.ico", logo_service.LOGO_TIMEOUT_SECONDS)]
+
+
+def test_network_failure_means_no_logo(monkeypatch):
+    def failing_download(host):
+        raise TimeoutError
+
+    monkeypatch.setattr(logo_service, "download_logo", failing_download)
+
+    assert logo_service.find_logo("stripe.com") is None

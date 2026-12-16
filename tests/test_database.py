@@ -143,6 +143,19 @@ def test_priority_defaults_to_target_and_rejects_unknown_value(session):
         ), {"owner": user.id})
 
 
+def test_website_defaults_to_empty_and_accepts_only_hosts(session):
+    user = add_user(session)
+    insert = text(
+        "INSERT INTO applications (user_id, company, position, deadline, website) "
+        "VALUES (:owner, 'Quillfern Logic', 'Intern', CURRENT_DATE, :website) RETURNING website"
+    )
+    assert session.execute(insert, {"owner": user.id, "website": ""}).scalar_one() == ""
+    assert session.execute(insert, {"owner": user.id, "website": "careers.kaspi.kz"}).scalar_one() == "careers.kaspi.kz"
+    for invalid in ("Example.com", "https://example.com", "example.com/jobs", "localhost"):
+        with pytest.raises(IntegrityError), session.begin_nested():
+            session.execute(insert, {"owner": user.id, "website": invalid})
+
+
 def test_required_fields_and_limits(session):
     user = add_user(session)
     values = dict(user_id=user.id, company="Quillfern Logic", position="Intern", deadline=date.today())

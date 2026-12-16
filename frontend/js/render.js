@@ -65,6 +65,48 @@ function companyInitial(company) {
   return letter ? letter.toUpperCase() : "?";
 }
 
+function logoUrl(website) {
+  return `/api/logos/${encodeURIComponent(website)}`;
+}
+
+function companyLogo(website, { lazy = true } = {}) {
+  const image = el("img", {
+    className: "company-logo",
+    src: logoUrl(website),
+    alt: "",
+    width: 32,
+    height: 32,
+    loading: lazy ? "lazy" : null,
+    decoding: "async",
+  });
+  const holder = () => image.closest("[data-logo]");
+  image.addEventListener("load", () => holder()?.classList.add("has-logo"), { once: true });
+  image.addEventListener("error", () => image.remove(), { once: true });
+  return image;
+}
+
+function folderTab(application) {
+  return el("span", { className: "folder-tab", "aria-hidden": "true", dataset: { logo: "" } }, [
+    el("span", { className: "folder-initial", text: companyInitial(application.company) }),
+    application.website ? companyLogo(application.website) : null,
+  ]);
+}
+
+function websiteLink(website) {
+  if (!website) {
+    return el("dd", { className: "muted-value", text: "Not added" });
+  }
+  return el("dd", {}, [
+    el("a", {
+      className: "website-link",
+      href: `https://${website}`,
+      target: "_blank",
+      rel: "noopener noreferrer",
+      text: website,
+    }, [hiddenText(" (opens in a new tab)")]),
+  ]);
+}
+
 export const PRIORITY_NOTES = {
   Dream: "The role I want most",
   Target: "A realistic, good fit",
@@ -91,7 +133,7 @@ export function folderCard(application, selectedId) {
         "aria-current": isSelected ? "true" : null,
       },
       [
-        el("span", { className: "folder-tab", "aria-hidden": "true", text: companyInitial(application.company) }),
+        folderTab(application),
         el("span", { className: "folder-body" }, [
           el("span", { className: "folder-company", text: application.company }),
           el("span", { className: "folder-position", text: application.position }),
@@ -275,7 +317,14 @@ export function detailsView(application, history, handlers, options = {}) {
 
   const head = el("header", { className: "file-head" }, [
     el("p", { className: "file-number" }, [hiddenText("File number "), `No. ${fileNumber}`]),
-    el("h2", { className: "file-company", id: "details-title", tabindex: "-1", text: application.company }),
+    el("div", { className: "file-title" }, [
+      application.website
+        ? el("span", { className: "file-seal", "aria-hidden": "true", dataset: { logo: "" } }, [
+            companyLogo(application.website, { lazy: false }),
+          ])
+        : null,
+      el("h2", { className: "file-company", id: "details-title", tabindex: "-1", text: application.company }),
+    ]),
     el("p", { className: "file-position", text: application.position }),
     el("div", { className: "file-stamp" }, [
       stamp(application.status, { large: true }),
@@ -300,6 +349,7 @@ export function detailsView(application, history, handlers, options = {}) {
     ]),
     el("div", {}, [el("dt", { text: "Opened" }), el("dd", { text: formatTimestamp(application.created_at) })]),
     el("div", {}, [el("dt", { text: "Last updated" }), el("dd", { text: formatTimestamp(application.updated_at) })]),
+    el("div", {}, [el("dt", { text: "Website" }), websiteLink(application.website)]),
   ]);
 
   const notes = el("section", { className: "file-section", "aria-labelledby": "notes-title" }, [

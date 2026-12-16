@@ -26,6 +26,7 @@ erDiagram
         text notes
         varchar status
         varchar priority
+        varchar website
         timestamptz created_at
         timestamptz updated_at
     }
@@ -80,6 +81,7 @@ All columns are `NOT NULL` except `status_history.from_status` and `users.gradua
 | notes | text | ORM and server default `''`, `char_length(notes) <= 2000` |
 | status | varchar(20) | Allowed status, server default `Planned` |
 | priority | varchar(10) | `Dream`, `Target` or `Backup`, server default `Target` (migration `0002`) |
+| website | varchar(253) | Empty or a lowercase host such as `stripe.com`, server default `''` (migration `0006`) |
 | created_at | timestamptz | Server default `now()` |
 | updated_at | timestamptz | Server default `now()`, SQLAlchemy sets `now()` on update unless supplied |
 
@@ -135,6 +137,7 @@ Added by migration `0004`. The service accepts a new interview only when the app
 | ck_applications_notes_length | Caps notes at 2,000 characters |
 | ck_applications_status | Restricts current status to the seven allowed values |
 | ck_applications_priority | Restricts priority to Dream, Target or Backup |
+| ck_applications_website_host | Keeps website empty or a lowercase host without scheme, path or port |
 | ix_applications_user_id_status | Supports filtering by (user_id, status) |
 | ix_applications_user_id_deadline | Supports listing by (user_id, deadline) |
 | pk_status_history | Identifies an event and breaks timestamp ties |

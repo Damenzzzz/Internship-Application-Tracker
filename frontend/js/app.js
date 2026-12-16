@@ -1308,6 +1308,7 @@ function openForm(mode, trigger) {
     fieldFor(form, "position").value = state.selected.position;
     fieldFor(form, "deadline").value = state.selected.deadline;
     fieldFor(form, "notes").value = state.selected.notes || "";
+    fieldFor(form, "website").value = state.selected.website || "";
   }
   fieldFor(form, "priority").value = editing && PRIORITIES.includes(state.selected.priority) ? state.selected.priority : "Target";
   updateNotesCount();
@@ -1323,6 +1324,7 @@ function readApplicationForm() {
     deadline: fieldFor(form, "deadline").value,
     notes: fieldFor(form, "notes").value.trim(),
     priority: fieldFor(form, "priority").value,
+    website: fieldFor(form, "website").value.trim(),
   };
   const errors = {};
   if (!values.company) {
@@ -1345,6 +1347,9 @@ function readApplicationForm() {
   }
   if (values.notes.length > 2000) {
     errors.notes = "Notes can be up to 2000 characters.";
+  }
+  if (values.website.length > 255) {
+    errors.website = "Keep the website to 255 characters or fewer.";
   }
   return { values, errors };
 }
