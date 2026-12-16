@@ -681,3 +681,127 @@ def test_checklist_is_private_to_the_owner(client, register_and_login):
     assert client.get(base, headers=owner).json() == [item]
     missing = client.patch(f"{base}/999999", json={"done": True}, headers=owner)
     assert missing.json() == {"detail": "Checklist item not found."}
+
+
+def interview_payload(**overrides):
+    payload = {
+        "scheduled_at": (datetime.now(UTC) + timedelta(days=3)).replace(microsecond=0).isoformat(),
+        "kind": "Technical",
+        "interviewer": "Dana from the data team",
+        "location": "https://meet.example.com/abc",
+        "notes": "Revise SQL joins.",
+    }
+    payload.update(overrides)
+    return payload
+
+
+def test_interviews_require_an_applied_application(client, register_and_login):
+    headers = register_and_login("ava.demo@example.com")
+    application = create_application(client, headers)
+    base = f"/api/applications/{application['id']}/interviews"
+
+    too_early = client.post(base, json=interview_payload(), headers=headers)
+    move_through(client, headers, application["id"], ["Applied"])
+    scheduled = client.post(base, json=interview_payload(), headers=headers)
+
+    assert too_early.status_code == 409
+    assert "Applied" in too_early.json()["detail"]
+    assert scheduled.status_code == 201
+    body = scheduled.json()
+    assert body["kind"] == "Technical"
+    assert body["scheduled_at"].endswith("Z")
+    assert body["application_id"] == application["id"]
+
+
+def test_interviews_can_be_listed_updated_and_deleted(client, register_and_login):
+    headers = register_and_login("ava.demo@example.com")
+    application = create_application(client, headers)
+    move_through(client, headers, application["id"], ["Applied"])
+    base = f"/api/applications/{application['id']}/interviews"
+    later = client.post(base, json=interview_payload(scheduled_at="2027-03-02T10:00:00+05:00"), headers=headers).json()
+    sooner = client.post(base, json=interview_payload(scheduled_at="2027-03-01T10:00:00Z", kind="HR"), headers=headers).json()
+
+    listed = client.get(base, headers=headers).json()
+    updated = client.patch(f"{base}/{later['id']}", json={"kind": "Final", "notes": ""}, headers=headers)
+    deleted = client.delete(f"{base}/{sooner['id']}", headers=headers)
+    remaining = client.get(base, headers=headers).json()
+
+    assert [item["id"] for item in listed] == [sooner["id"], later["id"]]
+    assert listed[1]["scheduled_at"] == "2027-03-02T05:00:00Z"
+    assert updated.status_code == 200
+    assert (updated.json()["kind"], updated.json()["notes"], updated.json()["interviewer"]) == (
+        "Final", "", "Dana from the data team",
+    )
+    assert deleted.status_code == 204
+    assert [item["id"] for item in remaining] == [later["id"]]
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"scheduled_at": "2027-03-01T10:00:00"},
+        {"scheduled_at": "next tuesday"},
+        {"kind": "Coffee chat"},
+        {"interviewer": "x" * 121},
+        {"location": "x" * 201},
+        {"notes": "x" * 1001},
+        {"room": "B12"},
+    ],
+)
+def test_interview_validation(client, register_and_login, overrides):
+    headers = register_and_login("ava.demo@example.com")
+    application = create_application(client, headers)
+    move_through(client, headers, application["id"], ["Applied"])
+
+    response = client.post(
+        f"/api/applications/{application['id']}/interviews", json=interview_payload(**overrides), headers=headers
+    )
+
+    assert response.status_code == 422
+
+
+def test_interviews_are_private_to_the_owner(client, register_and_login):
+    owner = register_and_login("ava.demo@example.com")
+    intruder = register_and_login("ben.demo@example.com")
+    application = create_application(client, owner)
+    move_through(client, owner, application["id"], ["Applied"])
+    base = f"/api/applications/{application['id']}/interviews"
+    interview = client.post(base, json=interview_payload(), headers=owner).json()
+
+    attempts = [
+        client.get(base, headers=intruder),
+        client.post(base, json=interview_payload(), headers=intruder),
+        client.patch(f"{base}/{interview['id']}", json={"kind": "HR"}, headers=intruder),
+        client.delete(f"{base}/{interview['id']}", headers=intruder),
+    ]
+
+    assert [response.status_code for response in attempts] == [404] * 4
+    assert client.get("/api/interviews/upcoming", headers=intruder).json() == []
+    assert client.get("/api/interviews/upcoming").status_code == 401
+    assert client.get(base, headers=owner).json() == [interview]
+    missing = client.delete(f"{base}/999999", headers=owner)
+    assert missing.json() == {"detail": "Interview not found."}
+
+
+def test_upcoming_interviews_skip_past_ones_and_respect_limit(client, register_and_login):
+    headers = register_and_login("ava.demo@example.com")
+    first = create_application(client, headers, company="Tidewater Freight")
+    second = create_application(client, headers, company="Ridgeway Data")
+    for application in (first, second):
+        move_through(client, headers, application["id"], ["Applied"])
+    now = datetime.now(UTC).replace(microsecond=0)
+    for application, days in ((first, -2), (first, 5), (second, 1), (second, 9)):
+        client.post(
+            f"/api/applications/{application['id']}/interviews",
+            json=interview_payload(scheduled_at=(now + timedelta(days=days)).isoformat()),
+            headers=headers,
+        )
+
+    upcoming = client.get("/api/interviews/upcoming", headers=headers)
+    limited = client.get("/api/interviews/upcoming", params={"limit": 2}, headers=headers)
+    invalid = client.get("/api/interviews/upcoming", params={"limit": 0}, headers=headers)
+
+    assert [item["company"] for item in upcoming.json()] == ["Ridgeway Data", "Tidewater Freight", "Ridgeway Data"]
+    assert upcoming.json()[0]["status"] == "Applied"
+    assert len(limited.json()) == 2
+    assert invalid.status_code == 422
