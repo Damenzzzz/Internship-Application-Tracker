@@ -11,6 +11,11 @@ erDiagram
         varchar email UK
         varchar password_hash
         timestamptz created_at
+        varchar full_name
+        varchar university
+        varchar major
+        smallint graduation_year
+        varchar target_role
     }
     applications {
         integer id PK
@@ -50,7 +55,7 @@ erDiagram
     }
 ```
 
-All columns are `NOT NULL` except `status_history.from_status`. PostgreSQL generates integer primary keys. Each parent collection uses SQLAlchemy delete-orphan cascade and passive deletes. PostgreSQL cascades deletions through both foreign keys.
+All columns are `NOT NULL` except `status_history.from_status` and `users.graduation_year`. PostgreSQL generates integer primary keys. Each parent collection uses SQLAlchemy delete-orphan cascade and passive deletes. PostgreSQL cascades deletions through both foreign keys.
 
 ## users
 
@@ -60,6 +65,8 @@ All columns are `NOT NULL` except `status_history.from_status`. PostgreSQL gener
 | email | varchar(254) | Unique, `email = lower(btrim(email))`. The ORM strips whitespace and lowercases input. |
 | password_hash | varchar(255) | Writers store an Argon2id PHC string |
 | created_at | timestamptz | Server default `now()` |
+| full_name, university, major, target_role | varchar(120) | Server default `''` (migration `0005`) |
+| graduation_year | smallint | NULL or `BETWEEN 1990 AND 2100` (migration `0005`) |
 
 ## applications
 
@@ -120,6 +127,7 @@ Added by migration `0004`. The service accepts a new interview only when the app
 | pk_users | Identifies an account by id |
 | uq_users_email | Prevents duplicate registrations even under concurrent inserts |
 | ck_users_email_normalised | Rejects unnormalised email from direct SQL writes |
+| ck_users_graduation_year_range | Keeps the graduation year between 1990 and 2100 |
 | pk_applications | Identifies an application by id |
 | fk_applications_user_id_users | Requires an existing owner and cascades account deletion |
 | ck_applications_company_nonblank | Rejects empty or space-only company names |

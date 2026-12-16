@@ -40,6 +40,7 @@ CSS 225 Web Programming Fundamentals, final project, topic 11.
 
 - Registration and login with email and password; passwords are stored only as Argon2id hashes.
 - JWT bearer authentication on every application endpoint; logout in the frontend clears the token.
+- A student profile (name, university, major, graduation year, what you are looking for) with initials in the header, and a password change that requires the current password.
 - Private CRUD for applications: company, position, deadline and notes.
 - Seven statuses with server-enforced transitions; every change, including creation, is written to `status_history`.
 - Status filter executed in PostgreSQL (`GET /api/applications?status=Interview`).
@@ -245,6 +246,9 @@ All bodies are JSON. `204` responses have no body. Errors follow the FastAPI sha
 |---|---|---|---|---|
 | `POST /api/auth/register` | no | `email`, `password` | `201` `{id, email}` | `409` email taken, `422` |
 | `POST /api/auth/login` | no | `email`, `password` | `200` `{access_token, token_type: "bearer"}` | `401`, `422` |
+| `GET /api/me` | yes | | `200` profile of the signed-in user | `401` |
+| `PATCH /api/me` | yes | any of `full_name`, `university`, `major`, `target_role` (up to 120 characters each, empty string clears), `graduation_year` (1990 to 2100 or `null`) | `200` profile | `401`, `422` |
+| `POST /api/me/password` | yes | `current_password`, `new_password` (8 to 128) | `204` | `400` wrong current password or same password, `401`, `422` |
 | `GET /api/applications` | yes | optional `?status=`, `?q=` (up to 120 characters, matches company or position), `?sort=deadline\|priority\|updated\|company` | `200` list, ordered by deadline unless `sort` is given | `401`, `422` unknown status or sort |
 | `POST /api/applications` | yes | `company`, `position`, `deadline`, `notes`, `priority` (default `Target`) | `201` application, status `Planned` | `401`, `422` |
 | `GET /api/applications/{id}` | yes | | `200` application | `401`, `404` |
@@ -327,6 +331,11 @@ erDiagram
         varchar email UK "254, stored lowercased and trimmed"
         varchar password_hash "Argon2id PHC string"
         timestamptz created_at
+        varchar full_name "max 120, default empty"
+        varchar university "max 120, default empty"
+        varchar major "max 120, default empty"
+        smallint graduation_year "NULL or 1990 to 2100"
+        varchar target_role "max 120, default empty"
     }
     APPLICATIONS {
         int id PK
@@ -425,7 +434,7 @@ python -m pytest -q                       # all tests on the test database
 python -m pytest tests/test_database.py -q  # database tests only
 ```
 
-The current version passed 126 automated tests on PostgreSQL 17 (110 API and 16 database tests). The reference demo preserved an application and its history through a local server restart. In that demo, Next Move returned `source: "claude"` with fictional data and `source: "rules"` with the provider disabled.
+The current version passed 137 automated tests on PostgreSQL 17 (120 API and 17 database tests). The reference demo preserved an application and its history through a local server restart. In that demo, Next Move returned `source: "claude"` with fictional data and `source: "rules"` with the provider disabled.
 
 Run the suite with `python -m pytest` so the repository root is on the import path.
 

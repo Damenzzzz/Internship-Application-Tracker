@@ -25,6 +25,16 @@ const els = {
   today: byId("today"),
   sessionBar: byId("session-bar"),
   sessionEmail: byId("session-email"),
+  sessionAvatar: byId("session-avatar"),
+  profileButton: byId("profile-button"),
+  profileDialog: byId("profile-dialog"),
+  profileForm: byId("profile-form"),
+  profileAvatar: byId("profile-avatar"),
+  profileEmail: byId("profile-email"),
+  profileSubmit: byId("profile-submit"),
+  profileCancel: byId("profile-cancel"),
+  passwordForm: byId("password-form"),
+  passwordSubmit: byId("password-submit"),
   logoutButton: byId("logout-button"),
   authView: byId("auth-view"),
   authNotice: byId("auth-notice"),
@@ -95,6 +105,7 @@ let searchTimer = 0;
 function emptyState() {
   return {
     email: null,
+    profile: null,
     filter: "All",
     query: "",
     sort: "deadline",
@@ -230,7 +241,7 @@ function restoreFocus(dialog) {
 }
 
 function closeAllDialogs() {
-  for (const dialog of [els.detailsDialog, els.formDialog, els.deleteDialog, els.interviewDialog]) {
+  for (const dialog of [els.detailsDialog, els.formDialog, els.deleteDialog, els.interviewDialog, els.profileDialog]) {
     dialogReturns.delete(dialog);
     if (dialog.open) {
       dialog.close();
@@ -296,13 +307,15 @@ function resetEverything() {
   els.dueSoon.textContent = "0";
   els.overdue.textContent = "0";
   els.sessionEmail.textContent = "";
+  els.sessionAvatar.textContent = "";
+  els.profileButton.removeAttribute("title");
   window.clearTimeout(searchTimer);
   els.searchInput.value = "";
   els.sortSelect.value = "deadline";
   els.details.replaceChildren();
   els.details.hidden = true;
   els.detailsPlaceholder.hidden = false;
-  for (const form of [els.signinForm, els.registerForm, els.applicationForm, els.interviewForm]) {
+  for (const form of [els.signinForm, els.registerForm, els.applicationForm, els.interviewForm, els.profileForm, els.passwordForm]) {
     form.reset();
     clearFormErrors(form);
   }
@@ -326,11 +339,179 @@ function enterApp(email) {
   els.authView.hidden = true;
   els.appView.hidden = false;
   els.sessionBar.hidden = false;
-  els.sessionEmail.textContent = state.email || "Signed in";
+  updateSessionBar();
+  loadProfile();
   renderFilters();
   renderLedger();
   closeDetails({ restore: false });
   loadApplications();
+}
+
+function initialsFor(name, email) {
+  const words = String(name || "").trim().split(/\s+/).filter(Boolean);
+  if (words.length) {
+    return words.slice(0, 2).map((word) => word.charAt(0).toUpperCase()).join("");
+  }
+  const letter = String(email || "").trim().charAt(0);
+  return letter ? letter.toUpperCase() : "?";
+}
+
+function updateSessionBar() {
+  const name = state.profile?.full_name || "";
+  const email = state.profile?.email || state.email || "";
+  els.sessionEmail.textContent = name || email || "Signed in";
+  els.sessionAvatar.textContent = initialsFor(name, email);
+  els.profileButton.setAttribute("aria-label", `Open your profile${name || email ? `, ${name || email}` : ""}`);
+  if (email) {
+    els.profileButton.title = email;
+  }
+}
+
+async function loadProfile() {
+  const generation = sessionGeneration;
+  try {
+    const profile = await api.getProfile();
+    if (isStale(generation)) {
+      return;
+    }
+    state.profile = profile;
+    state.email = profile.email;
+    updateSessionBar();
+  } catch (error) {
+    if (!isStale(generation) && !error.sessionEnded) {
+      updateSessionBar();
+    }
+  }
+}
+
+function fillProfileForm() {
+  const form = els.profileForm;
+  const profile = state.profile || {};
+  fieldFor(form, "full_name").value = profile.full_name || "";
+  fieldFor(form, "university").value = profile.university || "";
+  fieldFor(form, "major").value = profile.major || "";
+  fieldFor(form, "graduation_year").value = profile.graduation_year ?? "";
+  fieldFor(form, "target_role").value = profile.target_role || "";
+  els.profileEmail.textContent = profile.email || state.email || "";
+  els.profileAvatar.textContent = initialsFor(profile.full_name, profile.email || state.email);
+}
+
+async function openProfile(trigger) {
+  clearFormErrors(els.profileForm);
+  clearFormErrors(els.passwordForm);
+  els.passwordForm.reset();
+  if (!state.profile) {
+    await loadProfile();
+  }
+  fillProfileForm();
+  openDialog(els.profileDialog, trigger);
+  fieldFor(els.profileForm, "full_name").focus();
+}
+
+function readProfileForm() {
+  const form = els.profileForm;
+  const values = {
+    full_name: fieldFor(form, "full_name").value.trim(),
+    university: fieldFor(form, "university").value.trim(),
+    major: fieldFor(form, "major").value.trim(),
+    target_role: fieldFor(form, "target_role").value.trim(),
+  };
+  const errors = {};
+  for (const [name, value] of Object.entries(values)) {
+    if (value.length > 120) {
+      errors[name] = "Keep this to 120 characters or fewer.";
+    }
+  }
+  const yearText = fieldFor(form, "graduation_year").value.trim();
+  if (!yearText) {
+    values.graduation_year = null;
+  } else if (!/^\d{4}$/.test(yearText) || Number(yearText) < 1990 || Number(yearText) > 2100) {
+    errors.graduation_year = "Enter a year between 1990 and 2100.";
+  } else {
+    values.graduation_year = Number(yearText);
+  }
+  return { values, errors };
+}
+
+async function handleProfileSubmit(event) {
+  event.preventDefault();
+  const form = els.profileForm;
+  clearFormErrors(form);
+  const { values, errors } = readProfileForm();
+  if (Object.keys(errors).length) {
+    showFieldErrors(form, errors);
+    return;
+  }
+  const generation = sessionGeneration;
+  await withBusy(els.profileSubmit, "Saving…", async () => {
+    try {
+      const profile = await api.updateProfile(values);
+      if (isStale(generation)) {
+        return;
+      }
+      state.profile = profile;
+      updateSessionBar();
+      els.profileDialog.close();
+      toast("Profile saved.");
+    } catch (error) {
+      if (isStale(generation) || error.sessionEnded) {
+        return;
+      }
+      if (error.status === 422 && Object.keys(error.fieldErrors).length) {
+        showFieldErrors(form, error.fieldErrors);
+      } else {
+        showFormError(form, error.message);
+      }
+    }
+  });
+}
+
+async function handlePasswordSubmit(event) {
+  event.preventDefault();
+  const form = els.passwordForm;
+  clearFormErrors(form);
+  const current = fieldFor(form, "current_password").value;
+  const next = fieldFor(form, "new_password").value;
+  const confirm = fieldFor(form, "confirm_password").value;
+  const errors = {};
+  if (!current) {
+    errors.current_password = "Enter your current password.";
+  }
+  if (next.length < 8 || next.length > 128) {
+    errors.new_password = "Use 8 to 128 characters.";
+  } else if (next === current) {
+    errors.new_password = "Choose a password that differs from the current one.";
+  }
+  if (!errors.new_password && confirm !== next) {
+    errors.confirm_password = "The two new passwords do not match.";
+  }
+  if (Object.keys(errors).length) {
+    showFieldErrors(form, errors);
+    return;
+  }
+  const generation = sessionGeneration;
+  await withBusy(els.passwordSubmit, "Changing…", async () => {
+    try {
+      await api.changePassword(current, next);
+      if (isStale(generation)) {
+        return;
+      }
+      form.reset();
+      toast("Password changed. Use the new one next time you sign in.");
+      els.passwordSubmit.focus();
+    } catch (error) {
+      if (isStale(generation) || error.sessionEnded) {
+        return;
+      }
+      if (error.status === 400 && /current password/i.test(error.message)) {
+        showFieldErrors(form, { current_password: error.message });
+      } else if (error.status === 422 && Object.keys(error.fieldErrors).length) {
+        showFieldErrors(form, error.fieldErrors);
+      } else {
+        showFormError(form, error.message);
+      }
+    }
+  });
 }
 
 async function handleSignIn(event) {
@@ -1319,6 +1500,11 @@ function wireEvents() {
   els.signinForm.addEventListener("submit", handleSignIn);
   els.registerForm.addEventListener("submit", handleRegister);
   els.logoutButton.addEventListener("click", handleLogout);
+  els.profileButton.addEventListener("click", (event) => openProfile(event.currentTarget));
+  els.profileCancel.addEventListener("click", () => els.profileDialog.close());
+  els.profileDialog.addEventListener("close", () => restoreFocus(els.profileDialog));
+  els.profileForm.addEventListener("submit", handleProfileSubmit);
+  els.passwordForm.addEventListener("submit", handlePasswordSubmit);
   els.bannerRetry.addEventListener("click", () => {
     const retry = bannerRetry;
     hideBanner();

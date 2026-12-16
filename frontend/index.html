@@ -21,7 +21,13 @@
       </div>
       <p class="masthead-date"><time id="today"></time></p>
       <div class="masthead-session" id="session-bar" hidden>
-        <p class="session-holder"><span class="session-label">File holder</span> <span id="session-email" class="session-email"></span></p>
+        <button type="button" class="session-holder session-button" id="profile-button" aria-haspopup="dialog">
+          <span class="avatar" id="session-avatar" aria-hidden="true"></span>
+          <span class="session-text">
+            <span class="session-label">File holder</span>
+            <span id="session-email" class="session-email"></span>
+          </span>
+        </button>
         <button type="button" class="button button-ghost button-small" id="logout-button">Log out</button>
       </div>
     </div>
@@ -222,6 +228,75 @@
       <div class="dialog-actions">
         <button type="button" class="button button-ghost" id="form-cancel">Cancel</button>
         <button type="submit" class="button button-primary" id="form-submit">Add application</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="profile-dialog" class="dialog" aria-labelledby="profile-title" aria-describedby="profile-email">
+    <div class="profile-head">
+      <span class="avatar avatar-large" id="profile-avatar" aria-hidden="true"></span>
+      <div>
+        <h2 id="profile-title" class="dialog-title">Your profile</h2>
+        <p id="profile-email" class="dialog-intro"></p>
+      </div>
+    </div>
+    <form id="profile-form" class="form profile-form" novalidate>
+      <p class="form-error" role="alert" hidden></p>
+      <div class="field">
+        <label for="profile-name">Full name <span class="optional">optional</span></label>
+        <input id="profile-name" name="full_name" type="text" maxlength="120" autocomplete="name" aria-describedby="profile-name-error">
+        <p class="field-error" id="profile-name-error" data-error-for="full_name"></p>
+      </div>
+      <div class="field-pair">
+        <div class="field">
+          <label for="profile-university">University <span class="optional">optional</span></label>
+          <input id="profile-university" name="university" type="text" maxlength="120" autocomplete="organization" aria-describedby="profile-university-error">
+          <p class="field-error" id="profile-university-error" data-error-for="university"></p>
+        </div>
+        <div class="field">
+          <label for="profile-year">Graduation year <span class="optional">optional</span></label>
+          <input id="profile-year" name="graduation_year" type="number" inputmode="numeric" min="1990" max="2100" step="1" placeholder="2027" aria-describedby="profile-year-error">
+          <p class="field-error" id="profile-year-error" data-error-for="graduation_year"></p>
+        </div>
+      </div>
+      <div class="field">
+        <label for="profile-major">Major <span class="optional">optional</span></label>
+        <input id="profile-major" name="major" type="text" maxlength="120" autocomplete="off" placeholder="Computer Science" aria-describedby="profile-major-error">
+        <p class="field-error" id="profile-major-error" data-error-for="major"></p>
+      </div>
+      <div class="field">
+        <label for="profile-target">What you are looking for <span class="optional">optional</span></label>
+        <input id="profile-target" name="target_role" type="text" maxlength="120" autocomplete="off" placeholder="Backend or data internship, summer 2027" aria-describedby="profile-target-error">
+        <p class="field-error" id="profile-target-error" data-error-for="target_role"></p>
+      </div>
+      <div class="dialog-actions">
+        <button type="button" class="button button-ghost" id="profile-cancel">Close</button>
+        <button type="submit" class="button button-primary" id="profile-submit">Save profile</button>
+      </div>
+    </form>
+    <form id="password-form" class="form password-form" novalidate>
+      <h3 class="dialog-subtitle">Change password</h3>
+      <p class="form-error" role="alert" hidden></p>
+      <div class="field">
+        <label for="password-current">Current password</label>
+        <input id="password-current" name="current_password" type="password" maxlength="128" autocomplete="current-password" aria-describedby="password-current-error" required>
+        <p class="field-error" id="password-current-error" data-error-for="current_password"></p>
+      </div>
+      <div class="field-pair">
+        <div class="field">
+          <label for="password-new">New password</label>
+          <input id="password-new" name="new_password" type="password" minlength="8" maxlength="128" autocomplete="new-password" aria-describedby="password-new-hint password-new-error" required>
+          <p class="field-hint" id="password-new-hint">8 to 128 characters.</p>
+          <p class="field-error" id="password-new-error" data-error-for="new_password"></p>
+        </div>
+        <div class="field">
+          <label for="password-confirm">Repeat new password</label>
+          <input id="password-confirm" name="confirm_password" type="password" maxlength="128" autocomplete="new-password" aria-describedby="password-confirm-error" required>
+          <p class="field-error" id="password-confirm-error" data-error-for="confirm_password"></p>
+        </div>
+      </div>
+      <div class="dialog-actions">
+        <button type="submit" class="button button-ghost" id="password-submit">Change password</button>
       </div>
     </form>
   </dialog>
