@@ -1,0 +1,529 @@
+import os
+import threading
+import time
+from dataclasses import replace
+from datetime import UTC, date, datetime, timedelta
+
+import jwt
+import pytest
+
+if not os.environ.get("TEST_DATABASE_URL"):
+    pytest.skip("TEST_DATABASE_URL is not set; API tests need a separate PostgreSQL database.", allow_module_level=True)
+
+from argon2 import PasswordHasher
+from backend.models import Application, StatusHistory, User
+from sqlalchemy import func, select
+
+from backend.config import settings
+from backend.services import advice as advice_service
+from backend.services import applications as application_service
+
+PASSWORD = "correct-horse-42"
+
+
+def application_payload(**overrides):
+    payload = {
+        "company": "Bluepeak Labs",
+        "position": "Data Analyst Intern",
+        "deadline": (date.today() + timedelta(days=10)).isoformat(),
+        "notes": "Referral from the career fair.",
+    }
+    payload.update(overrides)
+    return payload
+
+
+def create_application(client, headers, **overrides):
+    response = client.post("/api/applications", json=application_payload(**overrides), headers=headers)
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def move_through(client, headers, application_id, statuses):
+    for status in statuses:
+        response = client.patch(f"/api/applications/{application_id}/status", json={"status": status}, headers=headers)
+        assert response.status_code == 200, response.text
+    return response.json()
+
+
+def error_fields(response):
+    return {tuple(item["loc"]) for item in response.json()["detail"]}
+
+
+def history_count(db_session, application_id):
+    db_session.expire_all()
+    return db_session.scalar(
+        select(func.count()).select_from(StatusHistory).where(StatusHistory.application_id == application_id)
+    )
+
+
+def test_register_creates_user_with_argon2id_hash(client, db_session):
+    response = client.post("/api/auth/register", json={"email": "  Ava.Demo@Example.COM ", "password": PASSWORD})
+
+    assert response.status_code == 201
+    body = response.json()
+    assert body == {"id": body["id"], "email": "ava.demo@example.com"}
+    stored = db_session.scalars(select(User)).one()
+    assert stored.password_hash.startswith("$argon2id$")
+    assert PASSWORD not in stored.password_hash
+
+
+def test_register_duplicate_email_returns_409(client):
+    first = client.post("/api/auth/register", json={"email": "ava.demo@example.com", "password": PASSWORD})
+    second = client.post("/api/auth/register", json={"email": "AVA.demo@example.com ", "password": PASSWORD})
+
+    assert first.status_code == 201
+    assert second.status_code == 409
+    assert second.json() == {"detail": "This email is already registered."}
+
+
+@pytest.mark.parametrize(
+    ("payload", "field"),
+    [
+        ({"email": "not-an-email", "password": PASSWORD}, "email"),
+        ({"email": "ava.demo@example.com", "password": "short"}, "password"),
+        ({"email": "ava.demo@example.com", "password": "x" * 129}, "password"),
+        ({"email": f"{'a' * 250}@example.com", "password": PASSWORD}, "email"),
+        ({"email": "ava.demo@example.com", "password": PASSWORD, "role": "admin"}, "role"),
+    ],
+)
+def test_register_rejects_invalid_input(client, payload, field):
+    response = client.post("/api/auth/register", json=payload)
+
+    assert response.status_code == 422
+    assert ("body", field) in error_fields(response)
+
+
+def test_login_returns_signed_jwt(client):
+    client.post("/api/auth/register", json={"email": "ava.demo@example.com", "password": PASSWORD})
+
+    response = client.post("/api/auth/login", json={"email": "Ava.Demo@example.com", "password": PASSWORD})
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["token_type"] == "bearer"
+    claims = jwt.decode(body["access_token"], settings.jwt_secret, algorithms=["HS256"])
+    assert claims["sub"] == "1"
+    assert claims["exp"] > claims["iat"]
+
+
+def test_login_rejects_wrong_credentials(client):
+    client.post("/api/auth/register", json={"email": "ava.demo@example.com", "password": PASSWORD})
+
+    wrong_password = client.post("/api/auth/login", json={"email": "ava.demo@example.com", "password": "wrong-pass-1"})
+    unknown_email = client.post("/api/auth/login", json={"email": "nobody@example.com", "password": PASSWORD})
+
+    assert wrong_password.status_code == 401
+    assert unknown_email.status_code == 401
+    assert wrong_password.json() == unknown_email.json() == {"detail": "Incorrect email or password."}
+
+
+def test_login_accepts_standard_argon2_hash_from_seed(client, db_session):
+    db_session.add(User(email="ben.demo@example.com", password_hash=PasswordHasher().hash("demo-password-1")))
+    db_session.commit()
+
+    response = client.post("/api/auth/login", json={"email": "ben.demo@example.com", "password": "demo-password-1"})
+
+    assert response.status_code == 200
+
+
+def forge_token(secret, **claims):
+    now = datetime.now(UTC)
+    payload = {"sub": "1", "iat": now, "exp": now + timedelta(minutes=5)}
+    payload.update(claims)
+    return jwt.encode({key: value for key, value in payload.items() if value is not None}, secret, algorithm="HS256")
+
+
+def test_protected_endpoints_reject_missing_or_invalid_tokens(client, register_and_login):
+    register_and_login("ava.demo@example.com")
+    past = datetime.now(UTC) - timedelta(minutes=10)
+    invalid_headers = [
+        {},
+        {"Authorization": "Bearer not-a-jwt"},
+        {"Authorization": "Basic YXZhOnNlY3JldA=="},
+        {"Authorization": f"Bearer {forge_token('another-secret-that-is-long-enough-123')}"},
+        {"Authorization": f"Bearer {forge_token(settings.jwt_secret, exp=past)}"},
+        {"Authorization": f"Bearer {forge_token(settings.jwt_secret, sub=None)}"},
+        {"Authorization": f"Bearer {forge_token(settings.jwt_secret, sub='999')}"},
+        {"Authorization": f"Bearer {jwt.encode({'sub': '1'}, settings.jwt_secret, algorithm='HS256')}"},
+    ]
+
+    for headers in invalid_headers:
+        response = client.get("/api/applications", headers=headers)
+        assert response.status_code == 401, headers
+        assert response.headers["www-authenticate"] == "Bearer"
+
+    assert client.post("/api/applications", json=application_payload()).status_code == 401
+    assert client.post("/api/applications/1/next-move").status_code == 401
+
+
+def test_create_application_starts_planned_with_history_and_persists(client, register_and_login):
+    headers = register_and_login("ava.demo@example.com")
+
+    created = create_application(client, headers, company="  Kestrel Robotics  ", notes="")
+
+    assert created["status"] == "Planned"
+    assert created["company"] == "Kestrel Robotics"
+    assert created["notes"] == ""
+    assert created["created_at"].endswith("Z")
+    assert set(created) == {"id", "company", "position", "deadline", "notes", "status", "created_at", "updated_at"}
+    history = client.get(f"/api/applications/{created['id']}/history", headers=headers).json()
+    assert [(item["from_status"], item["to_status"]) for item in history] == [(None, "Planned")]
+
+    from fastapi.testclient import TestClient
+
+    from backend.main import app
+
+    with TestClient(app) as fresh_client:
+        reloaded = fresh_client.get(f"/api/applications/{created['id']}", headers=headers)
+    assert reloaded.status_code == 200
+    assert reloaded.json() == created
+
+
+def test_create_application_defaults_notes(client, register_and_login):
+    headers = register_and_login("ava.demo@example.com")
+    payload = application_payload()
+    del payload["notes"]
+
+    response = client.post("/api/applications", json=payload, headers=headers)
+
+    assert response.status_code == 201
+    assert response.json()["notes"] == ""
+
+
+@pytest.mark.parametrize(
+    ("overrides", "field"),
+    [
+        ({"company": "   "}, "company"),
+        ({"company": "x" * 121}, "company"),
+        ({"position": ""}, "position"),
+        ({"deadline": "10/01/2027"}, "deadline"),
+        ({"deadline": "2027-02-30"}, "deadline"),
+        ({"deadline": 1767225600}, "deadline"),
+        ({"notes": "n" * 2001}, "notes"),
+        ({"status": "Offer"}, "status"),
+        ({"user_id": 2}, "user_id"),
+    ],
+)
+def test_create_application_validates_fields(client, register_and_login, overrides, field):
+    headers = register_and_login("ava.demo@example.com")
+
+    response = client.post("/api/applications", json=application_payload(**overrides), headers=headers)
+
+    assert response.status_code == 422
+    assert ("body", field) in error_fields(response)
+
+
+def test_create_application_requires_deadline(client, register_and_login):
+    headers = register_and_login("ava.demo@example.com")
+    payload = application_payload()
+    del payload["deadline"]
+
+    response = client.post("/api/applications", json=payload, headers=headers)
+
+    assert response.status_code == 422
+    assert ("body", "deadline") in error_fields(response)
+
+
+def test_list_is_sorted_by_deadline_and_filtered_on_server(client, register_and_login):
+    headers = register_and_login("ava.demo@example.com")
+    later = create_application(client, headers, company="Orchard Ledger", deadline="2027-03-01")
+    sooner = create_application(client, headers, company="Saltmarsh Studio", deadline="2027-01-15")
+    move_through(client, headers, later["id"], ["Applied"])
+
+    everything = client.get("/api/applications", headers=headers)
+    applied = client.get("/api/applications", params={"status": "Applied"}, headers=headers)
+    offers = client.get("/api/applications", params={"status": "Offer"}, headers=headers)
+    unknown = client.get("/api/applications", params={"status": "applied"}, headers=headers)
+
+    assert [item["id"] for item in everything.json()] == [sooner["id"], later["id"]]
+    assert [item["id"] for item in applied.json()] == [later["id"]]
+    assert offers.json() == []
+    assert unknown.status_code == 422
+
+
+def test_update_changes_only_sent_fields(client, register_and_login):
+    headers = register_and_login("ava.demo@example.com")
+    created = create_application(client, headers)
+
+    response = client.patch(
+        f"/api/applications/{created['id']}",
+        json={"position": "Backend Developer Intern", "deadline": "2027-02-01"},
+        headers=headers,
+    )
+
+    assert response.status_code == 200
+    updated = response.json()
+    assert updated["position"] == "Backend Developer Intern"
+    assert updated["deadline"] == "2027-02-01"
+    assert updated["company"] == created["company"]
+    assert updated["notes"] == created["notes"]
+    assert updated["status"] == "Planned"
+    assert updated["updated_at"] >= created["updated_at"]
+
+
+@pytest.mark.parametrize(
+    ("body", "field"),
+    [
+        ({"company": None}, "company"),
+        ({"notes": None}, "notes"),
+        ({"company": " "}, "company"),
+        ({"status": "Applied"}, "status"),
+        ({"id": 5}, "id"),
+    ],
+)
+def test_update_rejects_invalid_fields(client, register_and_login, body, field):
+    headers = register_and_login("ava.demo@example.com")
+    created = create_application(client, headers)
+
+    response = client.patch(f"/api/applications/{created['id']}", json=body, headers=headers)
+
+    assert response.status_code == 422
+    assert ("body", field) in error_fields(response)
+    assert client.get(f"/api/applications/{created['id']}", headers=headers).json() == created
+
+
+def test_delete_removes_application_and_history(client, register_and_login, db_session):
+    headers = register_and_login("ava.demo@example.com")
+    created = create_application(client, headers)
+    move_through(client, headers, created["id"], ["Applied"])
+
+    response = client.delete(f"/api/applications/{created['id']}", headers=headers)
+
+    assert response.status_code == 204
+    assert response.content == b""
+    assert client.get(f"/api/applications/{created['id']}", headers=headers).status_code == 404
+    assert client.delete(f"/api/applications/{created['id']}", headers=headers).status_code == 404
+    assert history_count(db_session, created["id"]) == 0
+
+
+def test_full_status_path_records_history_in_order(client, register_and_login):
+    headers = register_and_login("ava.demo@example.com")
+    created = create_application(client, headers)
+
+    final = move_through(client, headers, created["id"], ["Applied", "Interview", "Offer", "Accepted"])
+    history = client.get(f"/api/applications/{created['id']}/history", headers=headers).json()
+
+    assert final["status"] == "Accepted"
+    assert [(item["from_status"], item["to_status"]) for item in history] == [
+        (None, "Planned"),
+        ("Planned", "Applied"),
+        ("Applied", "Interview"),
+        ("Interview", "Offer"),
+        ("Offer", "Accepted"),
+    ]
+    changed = [item["changed_at"] for item in history]
+    assert changed == sorted(changed)
+
+
+@pytest.mark.parametrize(
+    ("path", "forbidden"),
+    [
+        ([], "Offer"),
+        ([], "Planned"),
+        (["Applied"], "Accepted"),
+        (["Applied", "Interview"], "Applied"),
+        (["Applied", "Rejected"], "Interview"),
+        (["Applied", "Interview", "Offer", "Declined"], "Accepted"),
+    ],
+)
+def test_invalid_transition_returns_409_and_changes_nothing(client, register_and_login, db_session, path, forbidden):
+    headers = register_and_login("ava.demo@example.com")
+    created = create_application(client, headers)
+    before = move_through(client, headers, created["id"], path) if path else created
+    entries_before = history_count(db_session, created["id"])
+
+    response = client.patch(f"/api/applications/{created['id']}/status", json={"status": forbidden}, headers=headers)
+
+    assert response.status_code == 409
+    assert response.json() == {"detail": f"Status cannot change from {before['status']} to {forbidden}."}
+    assert client.get(f"/api/applications/{created['id']}", headers=headers).json()["status"] == before["status"]
+    assert history_count(db_session, created["id"]) == entries_before
+
+
+@pytest.mark.parametrize("body", [{"status": "Pending"}, {"status": "applied"}, {}, {"status": "Applied", "x": 1}])
+def test_status_change_validates_body(client, register_and_login, body):
+    headers = register_and_login("ava.demo@example.com")
+    created = create_application(client, headers)
+
+    response = client.patch(f"/api/applications/{created['id']}/status", json=body, headers=headers)
+
+    assert response.status_code == 422
+
+
+def test_status_change_and_history_are_atomic(client, register_and_login, db_session, monkeypatch):
+    headers = register_and_login("ava.demo@example.com")
+    created = create_application(client, headers)
+
+    def broken_record(db, application, from_status, to_status):
+        db.add(StatusHistory(application=application, from_status=from_status, to_status="Bogus"))
+
+    monkeypatch.setattr(application_service, "record_status", broken_record)
+    from fastapi.testclient import TestClient
+
+    from backend.main import app
+
+    with TestClient(app, raise_server_exceptions=False) as failing_client:
+        response = failing_client.patch(
+            f"/api/applications/{created['id']}/status", json={"status": "Applied"}, headers=headers
+        )
+
+    assert response.status_code == 500
+    db_session.expire_all()
+    assert db_session.get(Application, created["id"]).status == "Planned"
+    assert history_count(db_session, created["id"]) == 1
+
+
+def test_concurrent_status_change_waits_for_row_lock(client, register_and_login, db_session):
+    headers = register_and_login("ava.demo@example.com")
+    created = create_application(client, headers)
+    move_through(client, headers, created["id"], ["Applied", "Interview", "Offer"])
+    results = {}
+
+    locked = application_service.get_application(db_session, 1, created["id"], lock=True)
+    worker = threading.Thread(
+        target=lambda: results.update(
+            response=client.patch(
+                f"/api/applications/{created['id']}/status", json={"status": "Declined"}, headers=headers
+            )
+        )
+    )
+    worker.start()
+    time.sleep(0.5)
+    assert worker.is_alive()
+    locked.status = "Accepted"
+    application_service.record_status(db_session, locked, "Offer", "Accepted")
+    db_session.commit()
+    worker.join(timeout=10)
+
+    assert results["response"].status_code == 409
+    assert results["response"].json()["detail"] == "Status cannot change from Accepted to Declined."
+    history = client.get(f"/api/applications/{created['id']}/history", headers=headers).json()
+    assert [item["to_status"] for item in history][-1] == "Accepted"
+    assert len(history) == 5
+
+
+def test_other_user_cannot_read_or_change_records(client, register_and_login, db_session):
+    ava = register_and_login("ava.demo@example.com")
+    ben = register_and_login("ben.demo@example.com")
+    created = create_application(client, ava)
+    app_id = created["id"]
+    create_application(client, ben, company="Tidewater Freight")
+
+    attempts = [
+        client.get(f"/api/applications/{app_id}", headers=ben),
+        client.patch(f"/api/applications/{app_id}", json={"notes": "taken over"}, headers=ben),
+        client.patch(f"/api/applications/{app_id}/status", json={"status": "Applied"}, headers=ben),
+        client.get(f"/api/applications/{app_id}/history", headers=ben),
+        client.post(f"/api/applications/{app_id}/next-move", headers=ben),
+        client.delete(f"/api/applications/{app_id}", headers=ben),
+    ]
+
+    for response in attempts:
+        assert response.status_code == 404
+        assert response.json() == {"detail": "Application not found."}
+    assert [item["company"] for item in client.get("/api/applications", headers=ben).json()] == ["Tidewater Freight"]
+    assert client.get(f"/api/applications/{app_id}", headers=ava).json() == created
+    assert history_count(db_session, app_id) == 1
+
+
+def test_unknown_application_returns_404(client, register_and_login):
+    headers = register_and_login("ava.demo@example.com")
+
+    assert client.get("/api/applications/999", headers=headers).status_code == 404
+    assert client.get("/api/applications/abc", headers=headers).status_code == 422
+
+
+@pytest.mark.parametrize("status", ["Planned", "Applied", "Interview", "Offer", "Accepted", "Declined", "Rejected"])
+@pytest.mark.parametrize("days", [-20, -1, 0, 2, 30])
+def test_rule_based_advice_covers_every_stage(status, days):
+    advice = advice_service.rule_based_advice(status, days)
+
+    assert len(advice) > 40
+    assert "Review this application" not in advice
+
+
+def test_next_move_uses_rules_without_api_key(client, register_and_login, monkeypatch):
+    headers = register_and_login("ava.demo@example.com")
+    created = create_application(client, headers, deadline=(date.today() + timedelta(days=2)).isoformat())
+
+    def fail_if_called():
+        raise AssertionError("The provider must not be called without an API key.")
+
+    monkeypatch.setattr(advice_service, "create_chat_model", fail_if_called)
+    response = client.post(f"/api/applications/{created['id']}/next-move", headers=headers)
+
+    assert response.status_code == 200
+    assert response.json()["source"] == "rules"
+    assert response.json()["advice"].startswith("The deadline is in 2 days.")
+
+
+class FakeResponse:
+    def __init__(self, text):
+        self.text = text
+
+
+class FakeModel:
+    def __init__(self, outcome):
+        self.outcome = outcome
+        self.messages = None
+
+    def invoke(self, messages):
+        self.messages = messages
+        if isinstance(self.outcome, Exception):
+            raise self.outcome
+        return FakeResponse(self.outcome)
+
+
+def enable_provider(monkeypatch, model):
+    monkeypatch.setattr(
+        advice_service, "settings", replace(settings, anthropic_api_key="test-key", anthropic_model="test-model")
+    )
+    monkeypatch.setattr(advice_service, "create_chat_model", lambda: model)
+
+
+def test_next_move_sends_only_status_and_deadline_metadata(client, register_and_login, monkeypatch):
+    headers = register_and_login("ava.demo@example.com")
+    created = create_application(
+        client, headers, company="Quillstone Software", position="QA Engineering Intern", notes="Secret note 123"
+    )
+    model = FakeModel("  Follow up politely.\n\nPrepare two project examples.  ")
+    enable_provider(monkeypatch, model)
+
+    response = client.post(f"/api/applications/{created['id']}/next-move", headers=headers)
+
+    assert response.status_code == 200
+    assert response.json() == {"advice": "Follow up politely. Prepare two project examples.", "source": "claude"}
+    sent = " ".join(content for _, content in model.messages)
+    assert "Current stage: Planned." in sent
+    assert "Days until deadline: 10" in sent
+    for private in ["Quillstone", "QA Engineering", "Secret note", "ava.demo", "example.com", "test-key"]:
+        assert private not in sent
+    assert f"/{created['id']}" not in sent
+
+
+@pytest.mark.parametrize("outcome", [TimeoutError("provider timeout"), RuntimeError("provider down"), "   "])
+def test_next_move_falls_back_to_rules_on_provider_problems(client, register_and_login, monkeypatch, outcome):
+    headers = register_and_login("ava.demo@example.com")
+    created = create_application(client, headers)
+    enable_provider(monkeypatch, FakeModel(outcome))
+
+    response = client.post(f"/api/applications/{created['id']}/next-move", headers=headers)
+
+    assert response.status_code == 200
+    assert response.json()["source"] == "rules"
+    assert response.json()["advice"] == advice_service.rule_based_advice("Planned", 10)
+
+
+def test_next_move_falls_back_when_package_is_missing(monkeypatch):
+    def missing_package():
+        raise ImportError("langchain_anthropic is not installed")
+
+    monkeypatch.setattr(
+        advice_service, "settings", replace(settings, anthropic_api_key="test-key", anthropic_model="test-model")
+    )
+    monkeypatch.setattr(advice_service, "create_chat_model", missing_package)
+
+    advice = advice_service.next_move("Interview", date(2027, 1, 10), today=date(2027, 1, 1))
+
+    assert advice.source == "rules"
+    assert advice.text.startswith("The deadline is in 9 days.")
