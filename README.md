@@ -480,7 +480,7 @@ ENV
 docker compose up -d --build
 ```
 
-With `SITE_ADDRESS=:80` the site opens at <http://localhost>. On a server with a public IP, set `SITE_ADDRESS` to a domain that points to it, for example `203.0.113.10.sslip.io`; Caddy then gets a free Let's Encrypt certificate and serves HTTPS on port 443. The server needs ports 80 and 443 open. `ANTHROPIC_API_KEY` in `.env` turns on Next Move; without it the rules give the advice.
+With `SITE_ADDRESS=:80` the site opens at <http://localhost>. On a server with a public IP, set `SITE_ADDRESS` to a domain that points to it, for example `203.0.113.10.sslip.io`; Caddy then gets a free Let's Encrypt certificate and serves HTTPS on port 443. Several addresses can be listed with commas, for example `SITE_ADDRESS=tracker.example.com, 203.0.113.10.sslip.io`, so an old link keeps working. The server needs ports 80 and 443 open. `ANTHROPIC_API_KEY` in `.env` turns on Next Move; without it the rules give the advice.
 
 To update a running server: `git pull && docker compose up -d --build`.
 
@@ -577,6 +577,7 @@ requirements.txt     pinned runtime and test dependencies
 requirements-ai.txt  optional Next Move dependency
 Dockerfile           application image
 compose.yaml         PostgreSQL, application and Caddy (HTTPS) for a server
+Caddyfile            Caddy site: SITE_ADDRESS to the application
 .env.example         configuration placeholders
 ```
 
